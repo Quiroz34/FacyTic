@@ -75,6 +75,29 @@ class BusinessIntegrationTest {
         assertEquals(0.0, BusinessRepository.expectedCash(db.operacionesDao().cajaAbierta()!!, db.documentoDao().getAllWithItems().first(), emptyList(), emptyList(), db.operacionesDao().reembolsos().first()), 0.001)
         try { repo.cancel(d.documento.id, "Otra vez"); fail("Repeated return") } catch (_: IllegalArgumentException) { }
     }
+    @Test fun purchaseQuoteAndPartialReturnStayConsistent() = runBlocking {
+        val original = seed(); repo.openBox(100.0)
+        repo.supplier(Proveedor(nombre = "Central", telefono = "5512345678"))
+        val supplier = db.proveedorDao().getAll().first().single()
+        repo.purchase(supplier.id, supplier.nombre, listOf(PurchaseLine(original.id, 2.0, 6.0)), "EFECTIVO", "Factura del proveedor")
+        val afterPurchase = db.productoDao().getAll().first().single()
+        assertEquals(12.0, afterPurchase.stock, 0.001)
+        assertEquals(4.33, afterPurchase.costo, 0.001)
+        assertEquals(12.0, db.compraDao().getAll().first().single().compra.total, 0.001)
+        assertEquals(12.0, db.gastoDao().getAll().first().single().monto, 0.001)
+
+        val quote = repo.saveQuote(listOf(SaleLine(original.id, 2.0)), "Cliente", null, 0.0, false, "COTIZACIÓN")
+        assertEquals("C-000001", quote.numero)
+        assertEquals(20.0, quote.total, 0.001)
+
+        val sold = sale(original, 2.0)
+        repo.partialRefund(sold.documento.id, mapOf(sold.items.single().id to 1.0), "Producto devuelto")
+        assertEquals(11.0, db.productoDao().getAll().first().single().stock, 0.001)
+        assertEquals("DEVUELTA_PARCIAL", db.documentoDao().find(sold.documento.id)!!.documento.estado)
+        assertEquals(10.0, db.operacionesDao().reembolsos().first().single().monto, 0.001)
+        assertEquals(1.0, db.operacionesDao().devolucionItems().first().single().cantidad, 0.001)
+        assertEquals(98.0, BusinessRepository.expectedCash(db.operacionesDao().cajaAbierta()!!, db.documentoDao().getAllWithItems().first(), emptyList(), db.gastoDao().getAll().first(), db.operacionesDao().reembolsos().first()), 0.001)
+    }
     @Test fun refundFromClosedBoxIsChargedToCurrentBox() = runBlocking {
         val p = seed(); repo.openBox(50.0); val d = sale(p, 2.0); repo.closeBox(70.0)
         repo.openBox(100.0); repo.cancel(d.documento.id, "Reembolso entregado")

@@ -1,6 +1,8 @@
 package com.tiketefactura.ui.screens
 
+import androidx.core.content.edit
 import android.graphics.Bitmap
+import androidx.core.graphics.createBitmap
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color as AndroidColor
 import android.graphics.Paint
@@ -21,35 +23,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import com.tiketefactura.data.BusinessRules
 import com.tiketefactura.data.local.*
 import com.tiketefactura.util.PdfGenerator
-import com.google.mlkit.vision.barcode.BarcodeScanning
-import com.google.mlkit.vision.common.InputImage
-import java.io.File
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.tiketefactura.util.Sharing
 
 @Composable
 internal fun BarcodePhoto(vm: MainViewModel, found: (String) -> Unit) {
     val context = LocalContext.current
-    val scanner = remember { BarcodeScanning.getClient() }
-    DisposableEffect(scanner) { onDispose { scanner.close() } }
-    val filename = rememberSaveable { "barcode-${java.util.UUID.randomUUID()}.jpg" }
-    val photo = remember(filename) { File(context.cacheDir, filename) }
-    val uri = remember(photo) { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", photo) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
-        if (taken) runCatching { scanner.process(InputImage.fromFilePath(context, uri)).addOnSuccessListener { codes ->
-            val value = codes.firstOrNull()?.rawValue
-            if (value == null) vm.error = "No se detectó el código; acerca la cámara o escríbelo" else found(value)
-        }.addOnFailureListener { vm.error = "No se pudo leer el código: ${it.message}" }
-            .addOnCompleteListener { photo.delete() }
-        }.onFailure { vm.error = "No se pudo leer la foto"; photo.delete() }
-    }
-    TextButton(onClick = { runCatching { launcher.launch(uri) }.onFailure { vm.error = "No hay cámara disponible; escribe el código" } }) { Text("Leer código con cámara") }
+    val options = remember { GmsBarcodeScannerOptions.Builder().enableAutoZoom().build() }
+    val scanner = remember { GmsBarcodeScanning.getClient(context, options) }
+    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
+        scanner.startScan()
+            .addOnSuccessListener { barcode -> barcode.rawValue?.let(found) ?: run { vm.error = "No se pudo leer el código" } }
+            .addOnFailureListener { vm.error = "No se pudo abrir el escáner: ${it.message.orEmpty()}" }
+    }) { Icon(Icons.Default.QrCodeScanner, null); Spacer(Modifier.width(8.dp)); Text("Escanear código") }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -57,6 +53,7 @@ internal fun BarcodePhoto(vm: MainViewModel, found: (String) -> Unit) {
 internal fun SaleScreen(vm: MainViewModel, products: List<Producto>, categories: List<Categoria>, clients: List<Cliente>, company: Empresa?, openProducts: () -> Unit) {
     val context = LocalContext.current
     val preferences = remember { context.getSharedPreferences("quick-sale", android.content.Context.MODE_PRIVATE) }
+    var showHint by remember { mutableStateOf(!preferences.getBoolean("sale_hint_seen", false)) }
     var quick by rememberSaveable { mutableStateOf(preferences.getBoolean("quick", true)) }
     var name by rememberSaveable { mutableStateOf("") }; var clientId by rememberSaveable { mutableStateOf<Int?>(null) }
     var method by rememberSaveable { mutableStateOf(preferences.getString("method", "EFECTIVO") ?: "EFECTIVO") }; var type by rememberSaveable { mutableStateOf(preferences.getString("type", "TICKET") ?: "TICKET") }
@@ -64,12 +61,31 @@ internal fun SaleScreen(vm: MainViewModel, products: List<Producto>, categories:
     var tax by rememberSaveable(company?.impuestoActivo) { mutableStateOf(company?.impuestoActivo ?: true) }
     var query by rememberSaveable { mutableStateOf("") }; var category by rememberSaveable { mutableStateOf("Todas") }
     var picker by remember { mutableStateOf(false) }; var signature by remember { mutableStateOf(false) }
+    var requestSignature by rememberSaveable { mutableStateOf(false) }
     var quantity by remember { mutableStateOf<CartItem?>(null) }; var clear by remember { mutableStateOf(false) }
     val cart = vm.cart
-    val totalsResult = runCatching { BusinessRules.totals(cart.map { it.producto.precio to it.cantidad }, number(discount), if (tax) company?.impuestoPorcentaje ?: 15.0 else 0.0) }
+    val savedSales by vm.db.cotizacionDao().getAll().collectAsState(initial = emptyList())
+    val totalsResult = runCatching { BusinessRules.totals(cart.map { it.producto.precio to it.cantidad }, number(discount), if (tax) company?.impuestoPorcentaje ?: 16.0 else 0.0) }
     val totals = totalsResult.getOrNull()
-    LaunchedEffect(quick, method, type) { preferences.edit().putBoolean("quick", quick).putString("method", method).putString("type", type).apply() }
+    LaunchedEffect(quick, method, type) { preferences.edit { putBoolean("quick", quick).putString("method", method).putString("type", type) } }
+    LaunchedEffect(quick) { if (quick && method == "CRÉDITO") method = "EFECTIVO" }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
+        if (showHint) item { Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primaryContainer) {
+            Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.Top) {
+                Icon(Icons.Default.Lightbulb, null, tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) { Text("Tu primera venta", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold); Text("Agrega un concepto, elige cómo pagó el cliente y confirma. Usa Venta completa cuando necesites cliente, nota, crédito o descuento.", style = MaterialTheme.typography.bodySmall) }
+                IconButton(onClick = { showHint = false; preferences.edit { putBoolean("sale_hint_seen", true) } }) { Icon(Icons.Default.Close, "Ocultar consejo") }
+            }
+        } }
+        if (savedSales.any { it.estado == "ABIERTA" }) item { CardBlock("Cotizaciones y ventas pendientes") {
+            savedSales.filter { it.estado == "ABIERTA" }.take(5).forEach { saved ->
+                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) { Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                    Text("${saved.numero} · ${saved.tipo.lowercase().replaceFirstChar { it.uppercase() }}", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                    Text("${saved.clienteNombre} · ${money(saved.total)} · ${saved.fecha}", style = MaterialTheme.typography.bodySmall)
+                    Row { TextButton(onClick = { vm.loadSavedSale(saved); name = saved.clienteNombre; clientId = saved.clienteId; discount = initial(saved.descuento); tax = saved.impuestoPorcentaje > 0; quick = false }) { Text("Cargar") }; TextButton(onClick = { Sharing.text(context, saved.numero, "${saved.tipo} ${saved.numero}\nCliente: ${saved.clienteNombre}\nTotal: ${money(saved.total)}\nFecha: ${saved.fecha}") }) { Text("Compartir") }; TextButton(onClick = { vm.action("Registro eliminado") { vm.db.cotizacionDao().delete(saved) } }) { Text("Eliminar") } }
+                } }
+            }
+        } }
         item { CardBlock("Modo de venta") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(if (quick) Icons.Default.Bolt else Icons.Default.Tune, null, tint = MaterialTheme.colorScheme.primary)
@@ -77,16 +93,17 @@ internal fun SaleScreen(vm: MainViewModel, products: List<Producto>, categories:
                 Column { Text(if (quick) "Venta rápida" else "Venta completa", style = MaterialTheme.typography.titleMedium); Text(if (cart.isEmpty()) "Carrito vacío" else "${cart.size} producto(s) seleccionado(s)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             Choices(listOf("RÁPIDA", "COMPLETA"), if (quick) "RÁPIDA" else "COMPLETA") { quick = it == "RÁPIDA" }
-            Text(if (quick) "Agrega productos y cobra. Se usará Consumidor final y tus preferencias guardadas." else "Permite cliente, factura, crédito, descuento, impuesto y firma.", style = MaterialTheme.typography.bodySmall)
+            Text(if (quick) "Agrega productos y cobra. Se usará Consumidor final y tus preferencias guardadas." else "Permite cliente, nota de venta, crédito, descuento, impuesto y firma.", style = MaterialTheme.typography.bodySmall)
         } }
         if (!quick) item { CardBlock("1. Cliente y tipo de venta") {
             Input("Cliente", name, { name = it; clientId = null }); TextButton(onClick = { picker = true }) { Text("Seleccionar cliente registrado") }
-            Choices(listOf("TICKET", "FACTURA"), type) { type = it }; Choices(methods, method) { method = it }
+            Choices(listOf("Ticket", "Nota de venta"), if (type == "TICKET") "Ticket" else "Nota de venta") { type = if (it == "Ticket") "TICKET" else "NOTA" }
+            if (type != "TICKET") Text("La nota de venta es un comprobante comercial; no es un CFDI timbrado.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (method == "CRÉDITO" && clientId == null) Text("Selecciona un cliente registrado para crédito", color = MaterialTheme.colorScheme.error)
         } }
-        item { CardBlock("2. Agregar productos") {
+        item { CardBlock("2. Agregar productos o servicios") {
             if (products.isEmpty()) {
-                Empty("Primero agrega al menos un producto al catálogo.", "Ir a Productos", openProducts)
+                Empty("Primero agrega al menos un producto o servicio al catálogo.", "Ir al catálogo", openProducts)
             }
             val favorites = products.filter { it.favorito }.take(12)
             if (favorites.isNotEmpty() && query.isBlank()) {
@@ -99,15 +116,16 @@ internal fun SaleScreen(vm: MainViewModel, products: List<Producto>, categories:
             BarcodePhoto(vm) { code -> val p = products.find { it.codigoBarras == code }; if (p == null) vm.message = "Código no registrado: $code" else { vm.add(p); query = "" } }
             Choices(listOf("Todas") + categories.map { it.nombre }, category) { category = it }
             val filtered = products.filter { (it.nombre.contains(query, true) || it.codigoBarras.orEmpty().contains(query, true)) && (category == "Todas" || categories.find { c -> c.id == it.categoriaId }?.nombre == category) }.take(20)
-            if (filtered.isEmpty() && products.isNotEmpty()) Text("No encontramos productos con esos filtros. Prueba otra búsqueda.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (filtered.isEmpty() && products.isNotEmpty()) Text("No encontramos productos o servicios con esos filtros. Prueba otra búsqueda.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             filtered.forEach { p -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text(p.nombre); Text("${money(p.precio)} por ${unitName(p.unidad)} · disponibles ${formatQuantity(p.stock, p.unidad)}", style = MaterialTheme.typography.bodySmall) }
+                p.imagen?.let { encoded -> PdfGenerator.bitmap(encoded)?.let { bitmap -> androidx.compose.foundation.Image(bitmap.asImageBitmap(), null, Modifier.size(52.dp).padding(end = 8.dp), contentScale = ContentScale.Crop) } }
+                Column(Modifier.weight(1f)) { Text(p.nombre); Text(if (p.tipo == com.tiketefactura.data.BusinessRepository.TYPE_SERVICE) "Servicio · ${money(p.precio)}" else "${money(p.precio)} por ${unitName(p.unidad)} · disponibles ${formatQuantity(p.stock, p.unidad)}", style = MaterialTheme.typography.bodySmall) }
                 IconButton(onClick = { vm.add(p) }, enabled = !vm.busy) { Icon(Icons.Default.AddCircle, "Agregar ${p.nombre}") }
             } }
             if (products.size > 20 && query.isBlank()) Text("Busca para encontrar más productos", style = MaterialTheme.typography.bodySmall)
         } }
-        item { Text("Productos seleccionados", style = MaterialTheme.typography.titleLarge) }
-        if (cart.isEmpty()) item { Empty("Agrega un producto para empezar la venta") }
+        item { Text("Conceptos seleccionados", style = MaterialTheme.typography.titleLarge) }
+        if (cart.isEmpty()) item { Empty("Agrega un producto o servicio para empezar la venta") }
         items(cart, key = { it.producto.id }) { item -> CardBlock(item.producto.nombre) {
             Text("${formatQuantity(item.cantidad, item.producto.unidad)} × ${money(item.producto.precio)} = ${money(BusinessRules.lineTotal(item.producto.precio, item.cantidad))}")
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -118,10 +136,11 @@ internal fun SaleScreen(vm: MainViewModel, products: List<Producto>, categories:
             }
         } }
         item { CardBlock("3. Revisar y cobrar") {
-            Text("Forma de pago", style = MaterialTheme.typography.labelLarge); Choices(methods, method) { method = it }
+            Text("Forma de pago", style = MaterialTheme.typography.labelLarge); Choices(if (quick) methods.filterNot { it == "CRÉDITO" } else methods, method) { method = it }
             if (!quick) {
                 Input("Descuento en importe", discount, { discount = it }, true)
-                Row(verticalAlignment = Alignment.CenterVertically) { Text("Impuesto ${company?.impuestoPorcentaje ?: 15.0}%", Modifier.weight(1f)); Switch(tax, { tax = it }) }
+                Row(verticalAlignment = Alignment.CenterVertically) { Text("Impuesto ${company?.impuestoPorcentaje ?: 16.0}%", Modifier.weight(1f)); Switch(tax, { tax = it }) }
+                Row(verticalAlignment = Alignment.CenterVertically) { Text("Solicitar firma del cliente", Modifier.weight(1f)); Switch(requestSignature, { requestSignature = it }) }
             }
             totals?.let { Text("Subtotal: ${money(it.subtotal)}"); Text("Descuento: ${money(it.discount)}"); Text("Impuesto: ${money(it.tax)}"); Text("Total: ${money(it.total)}", style = MaterialTheme.typography.headlineSmall) }
             if (cart.isNotEmpty() && totals == null) Text(totalsResult.exceptionOrNull()?.message ?: "Revisa los importes", color = MaterialTheme.colorScheme.error)
@@ -138,8 +157,16 @@ internal fun SaleScreen(vm: MainViewModel, products: List<Producto>, categories:
             }
             val cashReady = method != "EFECTIVO" || runCatching { number(cash) >= (totals?.total ?: Double.MAX_VALUE) }.getOrDefault(false)
             Button(enabled = !vm.busy && cart.isNotEmpty() && totals != null && cashReady && (method != "CRÉDITO" || clientId != null), modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), onClick = {
-                try { if (method == "EFECTIVO") require(number(cash) >= totals!!.total) { "El efectivo recibido no cubre el total" }; if (quick) vm.sale("Consumidor final", null, "TICKET", method, 0.0, tax, if (method == "EFECTIVO") number(cash) else 0.0, null) { cash = "" } else signature = true } catch (e: Exception) { vm.error = e.message }
+                try {
+                    if (method == "EFECTIVO") require(number(cash) >= totals!!.total) { "El efectivo recibido no cubre el total" }
+                    if (!quick && requestSignature) signature = true
+                    else vm.sale(if (quick) "Consumidor final" else name, if (quick) null else clientId, if (quick) "TICKET" else type, method, if (quick) 0.0 else number(discount), tax, if (method == "EFECTIVO") number(cash) else 0.0, null) { name = ""; clientId = null; discount = "0"; cash = "" }
+                } catch (e: Exception) { vm.error = e.message }
             }) { Icon(Icons.Default.CheckCircle, null); Spacer(Modifier.width(8.dp)); Text(totals?.let { "Cobrar ${money(it.total)}" } ?: "Cobrar y generar comprobante") }
+            if (!quick && cart.isNotEmpty() && totals != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { vm.action("Venta pendiente guardada", after = { vm.clear() }) { vm.repository.saveQuote(cart.map { com.tiketefactura.data.SaleLine(it.producto.id, it.cantidad) }, name, clientId, number(discount), tax, "PENDIENTE") } }, modifier = Modifier.weight(1f)) { Text("Guardar pendiente") }
+                OutlinedButton(onClick = { vm.action("Cotización guardada", after = { vm.clear() }) { vm.repository.saveQuote(cart.map { com.tiketefactura.data.SaleLine(it.producto.id, it.cantidad) }, name, clientId, number(discount), tax, "COTIZACIÓN") } }, modifier = Modifier.weight(1f)) { Text("Cotizar") }
+            }
             TextButton(onClick = { clear = true }, enabled = cart.isNotEmpty()) { Text("Vaciar carrito") }
         } }
     }
@@ -170,7 +197,7 @@ private fun SignatureDialog(dismiss: () -> Unit, confirm: (String?) -> Unit) {
         TextButton(onClick = { strokes = emptyList() }) { Text("Limpiar") }
     } }, confirmButton = { TextButton(onClick = {
         val data = if (strokes.isEmpty()) null else {
-            val bitmap = Bitmap.createBitmap(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+            val bitmap = createBitmap(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1))
             val canvas = AndroidCanvas(bitmap); canvas.drawColor(AndroidColor.WHITE)
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.BLACK; style = Paint.Style.STROKE; strokeWidth = 4f; strokeCap = Paint.Cap.ROUND }
             strokes.forEach { points -> val path = AndroidPath(); points.forEachIndexed { i, p -> if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y) }; canvas.drawPath(path, paint) }

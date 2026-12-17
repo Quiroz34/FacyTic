@@ -11,10 +11,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 object BackupManager {
-    private val tables = listOf("categorias", "clientes", "productos", "empresa", "documentos", "documento_items", "inventario_movimientos", "gastos", "cajas", "abonos", "reembolsos")
+    private val legacyTables = listOf("categorias", "clientes", "productos", "empresa", "documentos", "documento_items", "inventario_movimientos", "gastos", "cajas", "abonos", "reembolsos")
+    private val newTables = listOf("devolucion_items", "proveedores", "compras", "compra_items", "cotizaciones")
+    private val tables = legacyTables + newTables
     suspend fun export(db: AppDatabase): String = db.withTransaction {
         JSONObject().apply {
-            put("app", "TiketeFactura"); put("version", 10)
+            put("app", "TiketeFactura"); put("version", 12)
             put("appVersion", BuildConfig.VERSION_NAME)
             put("createdAt", java.time.OffsetDateTime.now().toString())
             val data = JSONObject()
@@ -44,8 +46,9 @@ object BackupManager {
 
     private fun restoreRows(sql: SupportSQLiteDatabase, root: JSONObject) {
         val backupVersion = root.getInt("version")
-        require(root.getString("app") == "TiketeFactura" && backupVersion in 7..10) { "El respaldo no es compatible" }
+        require(root.getString("app") == "TiketeFactura" && backupVersion in 7..12) { "El respaldo no es compatible" }
         val data = root.getJSONObject("tables")
+        if (backupVersion < 12) newTables.forEach { data.put(it, JSONArray()) }
         require(data.keys().asSequence().toSet() == tables.toSet()) { "El respaldo está incompleto" }
         val columns = tables.associateWith { table ->
             sql.query("PRAGMA table_info($table)").use { c -> buildSet { while (c.moveToNext()) add(c.getString(1)) } }
@@ -62,10 +65,12 @@ object BackupManager {
                     row.put("mostrarEmergenciaTicket", 0)
                 }
                 if (backupVersion < 10 && table == "productos") row.put("favorito", 0)
+                if (backupVersion < 11 && table == "productos") row.put("tipo", "PRODUCTO")
+                if (backupVersion < 12 && table == "productos") row.put("imagen", JSONObject.NULL)
                 require(row.keys().asSequence().toSet() == columns[table]) { "Columnas inválidas: $table" }
             }
         }
-        listOf("documento_items", "abonos", "reembolsos", "inventario_movimientos", "documentos", "gastos", "productos", "clientes", "categorias", "empresa", "cajas").forEach { sql.execSQL("DELETE FROM $it") }
+        listOf("devolucion_items", "compra_items", "compras", "cotizaciones", "proveedores", "documento_items", "abonos", "reembolsos", "inventario_movimientos", "documentos", "gastos", "productos", "clientes", "categorias", "empresa", "cajas").forEach { sql.execSQL("DELETE FROM $it") }
         tables.forEach { table ->
             val rows = data.getJSONArray(table)
             for (i in 0 until rows.length()) {

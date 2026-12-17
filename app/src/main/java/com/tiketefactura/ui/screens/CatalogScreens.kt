@@ -1,5 +1,7 @@
 package com.tiketefactura.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -12,25 +14,46 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import com.tiketefactura.data.local.*
+import com.tiketefactura.data.BusinessRepository
 import kotlinx.coroutines.flow.first
+import com.tiketefactura.util.ProductCsv
+import com.tiketefactura.util.Sharing
+import com.tiketefactura.util.PdfGenerator
+import java.io.File
 
 @Composable
 internal fun ProductsScreen(vm: MainViewModel, products: List<Producto>, categories: List<Categoria>) {
-    var query by rememberSaveable { mutableStateOf("") }; var category by rememberSaveable { mutableStateOf("Todas") }
+    val context = LocalContext.current
+    var query by rememberSaveable { mutableStateOf("") }; var category by rememberSaveable { mutableStateOf("Todas") }; var type by rememberSaveable { mutableStateOf("TODOS") }
     var editing by remember { mutableStateOf<Producto?>(null) }; var deleting by remember { mutableStateOf<Producto?>(null) }; var manage by remember { mutableStateOf(false) }
+    val csvImport = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) {
+        vm.action("Productos importados") {
+            val text = context.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
+            vm.repository.importProducts(text)
+        }
+    } }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Button(onClick = { editing = Producto(nombre = "", precio = 0.0) }) { Text("Agregar producto") }; OutlinedButton(onClick = { manage = true }) { Text("Categorías") } }
-        Input("Buscar por nombre o código", query, { query = it }); Choices(listOf("Todas") + categories.map { it.nombre }, category) { category = it }
-        val filtered = products.filter { (it.nombre.contains(query, true) || it.codigoBarras.orEmpty().contains(query, true)) && (category == "Todas" || categories.find { c -> c.id == it.categoriaId }?.nombre == category) }
+        Button(onClick = { editing = Producto(nombre = "", precio = 0.0) }, modifier = Modifier.fillMaxWidth()) { Text("Agregar producto o servicio") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { manage = true }, modifier = Modifier.weight(1f)) { Text("Categorías") }
+            OutlinedButton(onClick = { csvImport.launch(arrayOf("text/csv", "text/plain", "application/vnd.ms-excel")) }, modifier = Modifier.weight(1f)) { Text("Importar CSV") }
+        }
+        TextButton(onClick = { val file = File(context.cacheDir, "Plantilla-productos.csv"); file.writeText(ProductCsv.template); Sharing.file(context, file, "text/csv") }) { Text("Descargar plantilla CSV") }
+        Input("Buscar por nombre o código", query, { query = it }); Choices(listOf("Todos", "Productos", "Servicios"), when (type) { "PRODUCTOS" -> "Productos"; "SERVICIOS" -> "Servicios"; else -> "Todos" }) { type = it.uppercase() }; Choices(listOf("Todas") + categories.map { it.nombre }, category) { category = it }
+        val filtered = products.filter { (it.nombre.contains(query, true) || it.codigoBarras.orEmpty().contains(query, true)) && (category == "Todas" || categories.find { c -> c.id == it.categoriaId }?.nombre == category) && (type == "TODOS" || type == "PRODUCTOS" && it.tipo == BusinessRepository.TYPE_PRODUCT || type == "SERVICIOS" && it.tipo == BusinessRepository.TYPE_SERVICE) }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-            if (filtered.isEmpty()) item { Empty(if (query.isBlank()) "Aún no tienes productos. Crea el primero para comenzar a vender." else "No encontramos productos con esa búsqueda.", if (query.isBlank()) "Agregar primer producto" else null) { editing = Producto(nombre = "", precio = 0.0) } }
+            if (filtered.isEmpty()) item { Empty(if (query.isBlank()) "Aún no tienes productos ni servicios. Crea el primero para comenzar a vender." else "No encontramos productos o servicios con esa búsqueda.", if (query.isBlank()) "Agregar primero" else null) { editing = Producto(nombre = "", precio = 0.0) } }
             items(filtered, key = { it.id }) { p -> CardBlock(p.nombre) {
-                Text("${money(p.precio)} por ${unitName(p.unidad)} · Stock ${formatQuantity(p.stock, p.unidad)} · Costo ${money(p.costo)}")
+                p.imagen?.let { encoded -> PdfGenerator.bitmap(encoded)?.let { bitmap -> androidx.compose.foundation.Image(bitmap.asImageBitmap(), "Imagen de ${p.nombre}", Modifier.fillMaxWidth().heightIn(max = 120.dp), contentScale = ContentScale.Fit) } }
+                Text(if (p.tipo == BusinessRepository.TYPE_SERVICE) "Servicio · ${money(p.precio)}" else "Producto · ${money(p.precio)} por ${unitName(p.unidad)} · Stock ${formatQuantity(p.stock, p.unidad)} · Costo ${money(p.costo)}")
                 if (p.favorito) Text("★ Favorito en venta rápida", color = MaterialTheme.colorScheme.primary)
                 if (!p.codigoBarras.isNullOrBlank()) Text("Código: ${p.codigoBarras}"); if (p.proveedor.isNotBlank()) Text("Proveedor: ${p.proveedor}")
-                Row { TextButton(onClick = { editing = p }) { Text("Editar") }; TextButton(onClick = { deleting = p }) { Text("Eliminar") } }
+                Row { TextButton(onClick = { editing = p }) { Text("Editar") }; TextButton(onClick = { editing = p.copy(id = 0, nombre = "${p.nombre} copia", codigoBarras = null, stock = 0.0) }) { Text("Duplicar") }; TextButton(onClick = { deleting = p }) { Text("Eliminar") } }
             } }
         }
     }
@@ -40,25 +63,42 @@ internal fun ProductsScreen(vm: MainViewModel, products: List<Producto>, categor
 }
 @Composable
 private fun ProductEditor(vm: MainViewModel, p: Producto, categories: List<Categoria>, dismiss: () -> Unit) {
+    val context = LocalContext.current
     var name by remember { mutableStateOf(p.nombre) }; var price by remember { mutableStateOf(initial(p.precio)) }
     var cost by remember { mutableStateOf(initial(p.costo)) }; var stock by remember { mutableStateOf(initial(p.stock)) }
     var minimum by remember { mutableStateOf(initial(p.stockMinimo)) }; var code by remember { mutableStateOf(p.codigoBarras.orEmpty()) }
     var supplier by remember { mutableStateOf(p.proveedor) }; var unit by remember { mutableStateOf(p.unidad) }; var cat by remember { mutableStateOf(p.categoriaId) }; var error by remember { mutableStateOf<String?>(null) }
     var favorite by remember { mutableStateOf(p.favorito) }
-    AlertDialog(onDismissRequest = dismiss, title = { Text(if (p.id == 0) "Nuevo producto" else "Editar producto") }, text = {
+    var productType by remember { mutableStateOf(p.tipo) }
+    var image by remember { mutableStateOf(p.imagen) }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) {
+        runCatching {
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+            val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = (maxOf(bounds.outWidth, bounds.outHeight) / 600).coerceAtLeast(1) }
+            val bitmap = context.contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, options) } ?: error("No se pudo leer la imagen")
+            image = PdfGenerator.encode(bitmap); bitmap.recycle()
+        }.onFailure { error = it.message }
+    } }
+    AlertDialog(onDismissRequest = dismiss, title = { Text(if (p.id == 0) "Nuevo producto o servicio" else "Editar producto o servicio") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Input("Nombre", name, { name = it }); Input("Precio de venta", price, { price = it }, true); Input("Costo de compra", cost, { cost = it }, true)
-            if (p.id == 0) Input("Stock inicial", stock, { stock = it }, true) else Text("Stock actual: ${p.stock}. Modifícalo en Inventario.")
-            Choices(listOf("PZA", "KG", "L"), unit) { unit = it }
-            Text("Unidad: ${unitName(unit)}. Kilogramos y litros aceptan decimales, por ejemplo 0.5.", style = MaterialTheme.typography.bodySmall)
-            Input("Stock mínimo", minimum, { minimum = it }, true); Input("Código de barras", code, { code = it }); BarcodePhoto(vm) { code = it }
-            Input("Proveedor", supplier, { supplier = it })
+            Choices(listOf("PRODUCTO", "SERVICIO"), productType) { productType = it }
+            image?.let { encoded -> PdfGenerator.bitmap(encoded)?.let { bitmap -> androidx.compose.foundation.Image(bitmap.asImageBitmap(), "Imagen de $name", Modifier.fillMaxWidth().height(150.dp), contentScale = ContentScale.Fit) } }
+            Row { TextButton(onClick = { imagePicker.launch("image/*") }) { Text(if (image == null) "Agregar imagen" else "Cambiar imagen") }; if (image != null) TextButton(onClick = { image = null }) { Text("Quitar") } }
+            Input("Nombre", name, { name = it }); Input("Precio de venta", price, { price = it }, true); Input(if (productType == "SERVICIO") "Costo del servicio" else "Costo de compra", cost, { cost = it }, true)
+            if (productType == "PRODUCTO") {
+                if (p.id == 0) Input("Stock inicial", stock, { stock = it }, true) else Text("Stock actual: ${p.stock}. Modifícalo en Inventario.")
+                Choices(listOf("PZA", "KG", "L"), unit) { unit = it }
+                Text("Unidad: ${unitName(unit)}. Kilogramos y litros aceptan decimales, por ejemplo 0.5.", style = MaterialTheme.typography.bodySmall)
+                Input("Stock mínimo", minimum, { minimum = it }, true); Input("Código de barras", code, { code = it }); BarcodePhoto(vm) { code = it }
+                Input("Proveedor", supplier, { supplier = it })
+            } else Text("Los servicios se venden sin controlar existencias.", style = MaterialTheme.typography.bodySmall)
             Row(verticalAlignment = Alignment.CenterVertically) { Text("Mostrar en venta rápida", Modifier.weight(1f)); Switch(favorite, { favorite = it }) }
             Choices(listOf("Sin categoría") + categories.map { it.nombre }, categories.find { it.id == cat }?.nombre ?: "Sin categoría") { selected -> cat = categories.find { it.nombre == selected }?.id }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
     }, confirmButton = { TextButton(onClick = { try {
-        val value = p.copy(nombre = name.trim(), precio = number(price), costo = number(cost), stock = number(stock), stockMinimo = number(minimum), codigoBarras = code.trim().ifBlank { null }, proveedor = supplier.trim(), categoriaId = cat, unidad = unit, favorito = favorite)
+        val value = p.copy(nombre = name.trim(), precio = number(price), costo = number(cost), stock = if (productType == "SERVICIO") 0.0 else number(stock), stockMinimo = if (productType == "SERVICIO") 0.0 else number(minimum), codigoBarras = if (productType == "SERVICIO") null else code.trim().ifBlank { null }, proveedor = if (productType == "SERVICIO") "" else supplier.trim(), categoriaId = cat, unidad = unit, favorito = favorite, tipo = productType, imagen = image)
         vm.action(after = dismiss) { vm.repository.product(value) }
     } catch (e: Exception) { error = e.message } }) { Text("Guardar") } }, dismissButton = { TextButton(onClick = dismiss) { Text("Cancelar") } })
 }
@@ -80,11 +120,25 @@ private fun CategoryDialog(vm: MainViewModel, categories: List<Categoria>, dismi
 @Composable
 internal fun InventoryScreen(vm: MainViewModel, products: List<Producto>, movements: List<InventarioMovimiento>) {
     var query by rememberSaveable { mutableStateOf("") }; var product by remember { mutableStateOf<Producto?>(null) }; var filter by rememberSaveable { mutableStateOf("Todos") }
+    val suppliers by vm.db.proveedorDao().getAll().collectAsState(initial = emptyList())
+    val purchases by vm.db.compraDao().getAll().collectAsState(initial = emptyList())
+    var newPurchase by remember { mutableStateOf(false) }; var manageSuppliers by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Input("Buscar producto", query, { query = it }); Choices(listOf("Todos", "Stock bajo", "Movimientos"), filter) { filter = it }
+        Input(if (filter == "Compras") "Buscar compra o proveedor" else "Buscar producto", query, { query = it }); Choices(listOf("Todos", "Stock bajo", "Movimientos", "Compras"), filter) { filter = it }
+        if (filter == "Compras") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { newPurchase = true }, modifier = Modifier.weight(1f)) { Text("Registrar compra") }
+            OutlinedButton(onClick = { manageSuppliers = true }, modifier = Modifier.weight(1f)) { Text("Proveedores") }
+        }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-            if (filter != "Movimientos") {
-                items(products.filter { it.nombre.contains(query, true) && (filter != "Stock bajo" || it.stock <= it.stockMinimo) }) { p -> CardBlock(p.nombre) {
+            if (filter == "Compras") {
+                if (purchases.isEmpty()) item { Empty("Aún no hay compras registradas", "Registrar primera compra") { newPurchase = true } }
+                items(purchases.filter { it.compra.proveedorNombre.contains(query, true) || it.compra.id.toString().contains(query) }, key = { "purchase-${it.compra.id}" }) { purchase -> CardBlock("Compra #${purchase.compra.id} · ${purchase.compra.proveedorNombre}") {
+                    Text("${purchase.compra.fecha} · ${purchase.compra.metodo} · ${money(purchase.compra.total)}", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                    purchase.items.forEach { Text("${formatQuantity(it.cantidad, products.find { p -> p.id == it.productoId }?.unidad ?: "PZA")} × ${it.productoNombre} · ${money(it.subtotal)}", style = MaterialTheme.typography.bodySmall) }
+                    if (purchase.compra.notas.isNotBlank()) Text(purchase.compra.notas, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } }
+            } else if (filter != "Movimientos") {
+                items(products.filter { it.tipo != BusinessRepository.TYPE_SERVICE && it.nombre.contains(query, true) && (filter != "Stock bajo" || it.stock <= it.stockMinimo) }) { p -> CardBlock(p.nombre) {
                     Text("Stock: ${formatQuantity(p.stock, p.unidad)} · Mínimo: ${formatQuantity(p.stockMinimo, p.unidad)}"); Text("Costo: ${money(p.costo)} por ${unitName(p.unidad)} · Proveedor: ${p.proveedor.ifBlank { "Sin asignar" }}")
                     TextButton(onClick = { product = p }) { Text("Entrada / ajuste") }
                 } }
@@ -97,4 +151,45 @@ internal fun InventoryScreen(vm: MainViewModel, products: List<Producto>, moveme
     product?.let { p -> FormDialog("Movimiento: ${p.nombre}", listOf(Field("q", "${unitName(p.unidad)}: positiva entra, negativa sale${if (p.unidad == "PZA") " (entero)" else " (admite decimales)"}", "", true), Field("r", "Motivo / referencia de compra")), { product = null }) { v, close ->
         val qty = number(v.getValue("q")); vm.action(after = close) { vm.repository.adjust(p.id, qty, v.getValue("r")) }
     } }
+    if (newPurchase) PurchaseDialog(vm, products.filter { it.tipo == BusinessRepository.TYPE_PRODUCT }, suppliers) { newPurchase = false }
+    if (manageSuppliers) SuppliersDialog(vm, suppliers) { manageSuppliers = false }
+}
+
+private data class PurchaseDraftLine(val product: Producto, val quantity: Double, val cost: Double)
+
+@Composable
+private fun PurchaseDialog(vm: MainViewModel, products: List<Producto>, suppliers: List<Proveedor>, dismiss: () -> Unit) {
+    var supplierId by remember { mutableStateOf<Int?>(null) }; var supplierName by remember { mutableStateOf("") }
+    var method by remember { mutableStateOf("EFECTIVO") }; var notes by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf("") }; var selected by remember { mutableStateOf<Producto?>(null) }
+    var quantity by remember { mutableStateOf("1") }; var cost by remember { mutableStateOf("") }
+    var lines by remember { mutableStateOf(emptyList<PurchaseDraftLine>()) }; var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(onDismissRequest = dismiss, title = { Text("Registrar compra") }, text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Proveedor", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+        if (suppliers.isNotEmpty()) Choices(listOf("Otro") + suppliers.map { it.nombre }, suppliers.find { it.id == supplierId }?.nombre ?: "Otro") { label -> val supplier = suppliers.find { it.nombre == label }; supplierId = supplier?.id; supplierName = supplier?.nombre.orEmpty() }
+        Input("Nombre del proveedor", supplierName, { supplierName = it; if (suppliers.none { s -> s.nombre == it }) supplierId = null })
+        Choices(methods.filter { it != "CRÉDITO" }, method) { method = it }
+        HorizontalDivider(); Text("Agregar productos", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+        Input("Buscar producto", query, { query = it })
+        products.filter { it.nombre.contains(query, true) }.take(6).forEach { product -> TextButton(onClick = { selected = product; query = product.nombre; cost = initial(product.costo) }, modifier = Modifier.fillMaxWidth()) { Text("${product.nombre} · stock ${formatQuantity(product.stock, product.unidad)}") } }
+        selected?.let { product -> Text("Seleccionado: ${product.nombre}"); Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Input("Cantidad", quantity, { quantity = it }, true, Modifier.weight(1f)); Input("Costo unitario", cost, { cost = it }, true, Modifier.weight(1f)) }
+            OutlinedButton(onClick = { runCatching { val qty = number(quantity); val unitCost = number(cost); require(qty > 0 && unitCost >= 0); lines = lines + PurchaseDraftLine(product, qty, unitCost); selected = null; query = ""; quantity = "1"; cost = "" }.onFailure { error = it.message } }, modifier = Modifier.fillMaxWidth()) { Text("Agregar a la compra") }
+        }
+        if (lines.isNotEmpty()) { HorizontalDivider(); Text("Productos de la compra", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) }
+        lines.forEachIndexed { index, line -> Row(verticalAlignment = Alignment.CenterVertically) { Text("${line.product.nombre}: ${line.quantity} × ${money(line.cost)}", Modifier.weight(1f)); IconButton(onClick = { lines = lines.filterIndexed { i, _ -> i != index } }) { Icon(Icons.Default.Delete, "Quitar") } } }
+        if (lines.isNotEmpty()) Text("Total: ${money(lines.sumOf { it.quantity * it.cost })}", style = MaterialTheme.typography.titleLarge)
+        Input("Notas", notes, { notes = it }); error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    } }, confirmButton = { Button(enabled = lines.isNotEmpty() && supplierName.isNotBlank() && !vm.busy, onClick = { vm.action("Compra registrada", after = dismiss) { vm.repository.purchase(supplierId, supplierName, lines.map { com.tiketefactura.data.PurchaseLine(it.product.id, it.quantity, it.cost) }, method, notes) } }) { Text("Guardar compra") } }, dismissButton = { TextButton(onClick = dismiss) { Text("Cancelar") } })
+}
+
+@Composable
+private fun SuppliersDialog(vm: MainViewModel, suppliers: List<Proveedor>, dismiss: () -> Unit) {
+    var editing by remember { mutableStateOf<Proveedor?>(null) }; var deleting by remember { mutableStateOf<Proveedor?>(null) }
+    var name by remember(editing) { mutableStateOf(editing?.nombre.orEmpty()) }; var phone by remember(editing) { mutableStateOf(editing?.telefono.orEmpty()) }; var email by remember(editing) { mutableStateOf(editing?.correo.orEmpty()) }; var notes by remember(editing) { mutableStateOf(editing?.notas.orEmpty()) }
+    AlertDialog(onDismissRequest = dismiss, title = { Text("Proveedores") }, text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Input("Nombre", name, { name = it }); Input("Teléfono", phone, { phone = it }); Input("Correo", email, { email = it }); Input("Notas", notes, { notes = it })
+        Button(onClick = { val current = editing ?: Proveedor(nombre = name); vm.action(after = { editing = null; name = ""; phone = ""; email = ""; notes = "" }) { vm.repository.supplier(current.copy(nombre = name, telefono = phone, correo = email, notas = notes)) } }, enabled = name.isNotBlank()) { Text(if (editing == null) "Agregar proveedor" else "Guardar cambios") }
+        HorizontalDivider(); suppliers.forEach { supplier -> Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(supplier.nombre); supplier.telefono?.let { Text(it, style = MaterialTheme.typography.bodySmall) } }; IconButton(onClick = { editing = supplier; name = supplier.nombre; phone = supplier.telefono.orEmpty(); email = supplier.correo.orEmpty(); notes = supplier.notas.orEmpty() }) { Icon(Icons.Default.Edit, "Editar") }; IconButton(onClick = { deleting = supplier }) { Icon(Icons.Default.Delete, "Eliminar") } } }
+    } }, confirmButton = { TextButton(onClick = dismiss) { Text("Cerrar") } })
+    deleting?.let { supplier -> Confirm("Eliminar proveedor", "¿Eliminar ${supplier.nombre}?", { deleting = null }) { vm.action(after = { deleting = null }) { vm.repository.deleteSupplier(supplier) } } }
 }

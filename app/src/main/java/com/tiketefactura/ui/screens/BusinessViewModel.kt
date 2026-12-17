@@ -9,6 +9,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import javax.inject.Inject
+import org.json.JSONArray
 
 data class CartItem(val producto: Producto, val cantidad: Double)
 
@@ -31,6 +32,7 @@ class MainViewModel @Inject constructor(val repository: BusinessRepository) : Vi
     var cart by mutableStateOf<List<CartItem>>(emptyList()); private set
     var receipt by mutableStateOf<DocumentoConItems?>(null)
     var paymentReceipt by mutableStateOf<Pair<Cliente, List<Abono>>?>(null)
+    private var loadedSavedSaleId: Int? = null
     var ready by mutableStateOf(false); private set
     var startupError by mutableStateOf<String?>(null); private set
     init { load() }
@@ -64,19 +66,43 @@ class MainViewModel @Inject constructor(val repository: BusinessRepository) : Vi
         if (!qty.isFinite() || qty < 0) { message = "Cantidad inválida"; return }
         val fresh = productos.value.find { it.id == p.id } ?: p
         if (fresh.unidad == BusinessRepository.UNIT_PIECE && qty != kotlin.math.floor(qty)) { message = "${p.nombre} se vende por piezas completas"; return }
-        if (empresa.value?.permitirSinStock != true && qty > fresh.stock) { message = "Stock insuficiente: ${p.nombre}"; return }
+        if (fresh.tipo != BusinessRepository.TYPE_SERVICE && empresa.value?.permitirSinStock != true && qty > fresh.stock) { message = "Stock insuficiente: ${p.nombre}"; return }
         cart = cart.filter { it.producto.id != p.id } + if (qty > 0) listOf(CartItem(fresh, qty)) else emptyList()
     }
-    fun clear() { cart = emptyList() }
+    fun clear() { cart = emptyList(); loadedSavedSaleId = null }
+    fun repeatSale(full: DocumentoConItems) {
+        val current = productos.value.associateBy { it.id }
+        val restored = full.items.mapNotNull { line -> line.productoId?.let(current::get)?.let { CartItem(it, line.cantidad) } }
+        if (restored.size != full.items.size) { error = "Uno o más conceptos ya no existen en el catálogo"; return }
+        cart = restored
+        loadedSavedSaleId = null
+        message = "Venta anterior cargada. Revisa cantidades y precios actuales."
+    }
+    fun loadSavedSale(saved: Cotizacion) {
+        val current = productos.value.associateBy { it.id }
+        val array = runCatching { JSONArray(saved.itemsJson) }.getOrElse { error = "No se pudo leer la venta guardada"; return }
+        val restored = buildList {
+            for (i in 0 until array.length()) {
+                val row = array.getJSONObject(i); val product = current[row.getInt("productId")] ?: continue
+                add(CartItem(product, row.getDouble("quantity")))
+            }
+        }
+        if (restored.size != array.length()) { error = "Uno o más productos guardados ya no existen"; return }
+        cart = restored
+        loadedSavedSaleId = saved.id
+        message = "${saved.tipo.lowercase().replaceFirstChar { it.uppercase() }} cargada en Nueva venta"
+    }
     fun refreshCart(products: List<Producto>) {
         if (busy || cart.isEmpty()) return
         cart = cart.map { item -> products.find { it.id == item.producto.id }?.let { item.copy(producto = it) } ?: item }
     }
     fun sale(client: String, clientId: Int?, type: String, method: String, discount: Double, tax: Boolean, cash: Double, signature: String?, after: () -> Unit) {
         val lines = cart.map { SaleLine(it.producto.id, it.cantidad) }
+        val savedSaleId = loadedSavedSaleId
         var saved: DocumentoConItems? = null
         action("Venta guardada", after = { receipt = saved; clear(); after() }) {
             saved = repository.sale(lines, client, clientId, type, method, discount, tax, cash, signature)
+            savedSaleId?.let { id -> db.cotizacionDao().getAll().first().find { it.id == id }?.let { db.cotizacionDao().update(it.copy(estado = "CONVERTIDA")) } }
         }
     }
 }

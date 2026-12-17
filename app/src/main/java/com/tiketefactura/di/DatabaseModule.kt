@@ -79,11 +79,30 @@ object DatabaseModule {
             db.execSQL("ALTER TABLE productos ADD COLUMN favorito INTEGER NOT NULL DEFAULT 0")
         }
     }
+    /** Distinguishes stock-controlled products from services. */
+    val MIGRATION_10_11 = object : Migration(10, 11) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE productos ADD COLUMN tipo TEXT NOT NULL DEFAULT 'PRODUCTO'")
+        }
+    }
+    /** Adds product images, suppliers, purchases, saved sales, quotes and partial returns. */
+    val MIGRATION_11_12 = object : Migration(11, 12) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            listOf(
+                "ALTER TABLE productos ADD COLUMN imagen TEXT",
+                "CREATE TABLE IF NOT EXISTS devolucion_items (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, reembolsoId INTEGER NOT NULL, documentoItemId INTEGER NOT NULL, productoId INTEGER, productoNombre TEXT NOT NULL, cantidad REAL NOT NULL, subtotal REAL NOT NULL)",
+                "CREATE TABLE IF NOT EXISTS proveedores (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, nombre TEXT NOT NULL, telefono TEXT, correo TEXT, notas TEXT)",
+                "CREATE TABLE IF NOT EXISTS compras (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, proveedorId INTEGER, proveedorNombre TEXT NOT NULL, fecha TEXT NOT NULL, total REAL NOT NULL, metodo TEXT NOT NULL, notas TEXT NOT NULL, gastoId INTEGER)",
+                "CREATE TABLE IF NOT EXISTS compra_items (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, compraId INTEGER NOT NULL, productoId INTEGER NOT NULL, productoNombre TEXT NOT NULL, cantidad REAL NOT NULL, costo REAL NOT NULL, subtotal REAL NOT NULL)",
+                "CREATE TABLE IF NOT EXISTS cotizaciones (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, numero TEXT NOT NULL, fecha TEXT NOT NULL, clienteNombre TEXT NOT NULL, clienteId INTEGER, itemsJson TEXT NOT NULL, descuento REAL NOT NULL, impuestoPorcentaje REAL NOT NULL, total REAL NOT NULL, tipo TEXT NOT NULL, estado TEXT NOT NULL)"
+            ).forEach(db::execSQL)
+        }
+    }
     @Provides
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): AppDatabase {
         return Room.databaseBuilder(context, AppDatabase::class.java, "tikete_v2.db")
-            .addMigrations(MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+            .addMigrations(MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
             .build()
     }
 

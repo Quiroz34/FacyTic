@@ -1,5 +1,7 @@
 package com.tiketefactura.ui.screens
 
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -29,16 +31,53 @@ internal fun tutorialWasCompleted(context: Context): Boolean =
 
 internal fun completeTutorial(context: Context) {
     context.getSharedPreferences(ONBOARDING_PREFS, Context.MODE_PRIVATE)
-        .edit().putBoolean(ONBOARDING_COMPLETED, true).apply()
+        .edit { putBoolean(ONBOARDING_COMPLETED, true) }
 }
 
-private data class TutorialStep(val title: String, val description: String, val tip: String, val icon: ImageVector)
+private data class TutorialStep(
+    val title: String,
+    val description: String,
+    val actions: List<String>,
+    val result: String,
+    val icon: ImageVector
+)
 
 private val tutorialSteps = listOf(
-    TutorialStep("Configura tu negocio", "En Ajustes agrega el nombre, logo, teléfonos, impuesto y formato de papel que aparecerán en tus comprobantes.", "Puedes cambiar estos datos cuando lo necesites.", Icons.Default.Storefront),
-    TutorialStep("Prepara tu catálogo", "Crea categorías y productos, define precios y registra las existencias iniciales antes de comenzar a vender.", "Activa la venta sin stock solo si tu operación lo requiere.", Icons.Default.Inventory2),
-    TutorialStep("Registra tu primera venta", "Abre Nueva venta, agrega productos, elige al cliente y selecciona el método de pago.", "Las ventas a crédito aparecerán en el estado de cuenta del cliente.", Icons.Default.PointOfSale),
-    TutorialStep("Entrega el comprobante", "Al finalizar puedes imprimir el ticket, guardar un PDF o enviarlo por WhatsApp, correo u otra aplicación.", "Haz respaldos frecuentes desde Ajustes para proteger tu información.", Icons.Default.Share)
+    TutorialStep(
+        "Vende sin complicaciones",
+        "En pocos minutos tendrás tu negocio listo para cobrar, entregar comprobantes y conocer tus resultados.",
+        listOf("Configura tu negocio", "Agrega lo que vendes", "Registra tu primera venta"),
+        "Todo queda guardado en tu dispositivo y puedes corregir la configuración después.",
+        Icons.Default.RocketLaunch
+    ),
+    TutorialStep(
+        "Haz tuyo el comprobante",
+        "Abre Ajustes > Negocio para que cada ticket muestre la identidad correcta.",
+        listOf("Escribe el nombre del negocio", "Agrega logo y contacto si los usas", "Elige impuesto y tamaño de papel"),
+        "Tu cliente recibirá un comprobante claro y profesional.",
+        Icons.Default.Storefront
+    ),
+    TutorialStep(
+        "Agrega productos o servicios",
+        "En Catálogo registra solamente lo necesario para comenzar. Podrás completar el resto cuando quieras.",
+        listOf("Elige Producto si controla existencias", "Elige Servicio si no usa inventario", "Indica nombre y precio de venta"),
+        "Con uno solo ya puedes practicar tu primera venta.",
+        Icons.Default.Inventory2
+    ),
+    TutorialStep(
+        "Cobra tu primera venta",
+        "En Nueva venta usa el modo rápido para cobrar con menos pasos.",
+        listOf("Toca un producto o servicio", "Elige la forma de pago", "Revisa el total y confirma"),
+        "El modo completo agrega cliente, nota de venta, crédito, descuento, impuesto y firma opcional.",
+        Icons.Default.PointOfSale
+    ),
+    TutorialStep(
+        "Entrega y protege",
+        "Al terminar decide cómo recibirá el cliente su comprobante.",
+        listOf("Imprime, guarda PDF o envía por WhatsApp", "Consulta ventas y saldos en Historial", "Crea respaldos frecuentes desde Ajustes"),
+        "Listo: ya puedes comenzar a trabajar.",
+        Icons.Default.Share
+    )
 )
 
 @Composable
@@ -49,20 +88,35 @@ internal fun TutorialDialog(onFinished: () -> Unit) {
         onDismissRequest = {},
         icon = { Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primaryContainer) { Icon(current.icon, null, Modifier.padding(18.dp).size(38.dp), tint = MaterialTheme.colorScheme.primary) } },
         title = { Column(horizontalAlignment = Alignment.CenterHorizontally) { Text("Paso ${step + 1} de ${tutorialSteps.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary); Text(current.title, textAlign = TextAlign.Center) } },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(current.description, textAlign = TextAlign.Center)
-            Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHigh) { Text(current.tip, Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                current.actions.forEachIndexed { index, action ->
+                    Row(verticalAlignment = Alignment.Top) {
+                        Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.primaryContainer) {
+                            Text("${index + 1}", Modifier.padding(horizontal = 8.dp, vertical = 3.dp), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                        }
+                        Spacer(Modifier.width(10.dp)); Text(action, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+            Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
+                    Icon(Icons.Default.CheckCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(8.dp))
+                    Text(current.result, style = MaterialTheme.typography.bodySmall)
+                }
+            }
             LinearProgressIndicator(progress = { (step + 1f) / tutorialSteps.size }, modifier = Modifier.fillMaxWidth())
         } },
-        confirmButton = { Button(onClick = { if (step < tutorialSteps.lastIndex) step++ else onFinished() }) { Text(if (step == tutorialSteps.lastIndex) "Empezar" else "Siguiente") } },
-        dismissButton = { if (step > 0) TextButton(onClick = { step-- }) { Text("Anterior") } else TextButton(onClick = onFinished) { Text("Omitir") } }
+        confirmButton = { Button(onClick = { if (step < tutorialSteps.lastIndex) step++ else onFinished() }) { Text(if (step == tutorialSteps.lastIndex) "Comenzar a vender" else "Continuar") } },
+        dismissButton = { if (step > 0) TextButton(onClick = { step-- }) { Text("Atrás") } else TextButton(onClick = onFinished) { Text("Ahora no") } }
     )
 }
 
 private data class FrequentlyAskedQuestion(val question: String, val answer: String)
 private val questions = listOf(
     FrequentlyAskedQuestion("¿Cómo registro una venta?", "Entra en Nueva venta, selecciona productos, cantidades, cliente y forma de pago. Revisa el total y confirma."),
-    FrequentlyAskedQuestion("¿Cómo agrego productos?", "Abre Productos, crea las categorías que necesites y agrega cada producto con precio, costo, unidad y existencias."),
+    FrequentlyAskedQuestion("¿Cómo agrego productos o servicios?", "Abre el Catálogo y toca Agregar producto o servicio. Los productos pueden controlar existencias; los servicios se venden sin inventario."),
     FrequentlyAskedQuestion("¿Cómo configuro la impresora?", "Ve a Ajustes > Ventas y comprobantes > Configurar impresora Bluetooth. Enciende y vincula la impresora antes de buscarla."),
     FrequentlyAskedQuestion("¿Cómo comparto un comprobante?", "Abre Historial, selecciona el comprobante y toca Ver y enviar. Podrás usar WhatsApp, correo u otra aplicación."),
     FrequentlyAskedQuestion("¿Cómo hago un respaldo?", "En Ajustes > Respaldo y exportación toca Guardar respaldo completo. Conserva el archivo en un lugar seguro."),
@@ -127,8 +181,8 @@ private fun FrequentlyAskedQuestionsDialog(onDismiss: () -> Unit) {
 }
 
 private fun openPlayStore(context: Context, onError: (String) -> Unit) {
-    val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${context.packageName}"))
-    val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=${context.packageName}"))
+    val market = Intent(Intent.ACTION_VIEW, "market://details?id=${context.packageName}".toUri())
+    val web = Intent(Intent.ACTION_VIEW, "https://play.google.com/store/apps/details?id=${context.packageName}".toUri())
     runCatching { context.startActivity(market) }.recoverCatching { context.startActivity(web) }.onFailure { onError("No se pudo abrir Google Play.") }
 }
 

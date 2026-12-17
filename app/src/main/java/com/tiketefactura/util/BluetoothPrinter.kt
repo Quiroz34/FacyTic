@@ -13,6 +13,7 @@ import android.graphics.pdf.PdfRenderer
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.createBitmap
 import kotlinx.coroutines.*
 import java.io.File
 import java.util.UUID
@@ -54,7 +55,7 @@ object BluetoothPrinter {
                     for (pageIndex in 0 until renderer.pageCount) renderer.openPage(pageIndex).use { page ->
                         val scale = dots.toFloat() / page.width
                         val pageHeight = kotlin.math.ceil(page.height * scale).toInt()
-                        val image = Bitmap.createBitmap(dots, pageHeight, Bitmap.Config.ARGB_8888)
+                        val image = createBitmap(dots, pageHeight)
                         try {
                             image.eraseColor(Color.WHITE)
                             val matrix = Matrix().apply { setScale(scale, scale) }

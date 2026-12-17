@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:720px;height:1280px;overflow:hidden;font-family:"Segoe UI",Roboto,sans-serif;color:#fff}
+body{background:linear-gradient(160deg,#0b3d91,#1565c0 50%,#00897b);}
+.scene{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:60px;opacity:0}
+h1{font-size:78px;font-weight:800;line-height:1.05}
+h2{font-size:56px;font-weight:800;line-height:1.1}
+p{font-size:34px;margin-top:24px;opacity:.92}
+.icon{font-size:180px;margin-bottom:30px;filter:drop-shadow(0 12px 25px rgba(0,0,0,.35))}
+.pill{display:inline-block;background:#fff;color:#0b3d91;padding:18px 40px;border-radius:60px;font-size:36px;font-weight:800;margin-top:40px}
+.list{margin-top:40px;text-align:left}
+.list div{font-size:38px;margin:22px 0;opacity:0;transform:translateX(-60px)}
+.phone{width:340px;height:620px;background:#fff;border-radius:44px;border:12px solid #111;color:#222;padding:30px 22px;margin-top:40px;box-shadow:0 30px 60px rgba(0,0,0,.4);text-align:left}
+.phone .t{font-weight:800;font-size:26px;color:#0b3d91;margin-bottom:18px}
+.row{display:flex;justify-content:space-between;font-size:22px;padding:12px 0;border-bottom:1px dashed #ccc}
+.tot{font-size:30px;font-weight:800;color:#00897b;margin-top:20px;display:flex;justify-content:space-between}
+.btn{background:#00897b;color:#fff;text-align:center;border-radius:14px;padding:16px;font-size:24px;font-weight:700;margin-top:30px}
+.ticket{position:absolute;bottom:-400px;left:50%;width:260px;margin-left:-130px;background:#fff;color:#222;padding:20px;font-family:monospace;font-size:18px;border-radius:6px}
+/* timeline: 6 scenes x 4s = 24s */
+@keyframes show{0%{opacity:0;transform:scale(.92)}8%,90%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(1.05)}}
+.s1{animation:show 4s 0s forwards}
+.s2{animation:show 4s 4s forwards}
+.s3{animation:show 4s 8s forwards}
+.s4{animation:show 4s 12s forwards}
+.s5{animation:show 4s 16s forwards}
+.s6{animation:show2 4s 20s forwards}
+@keyframes show2{0%{opacity:0;transform:scale(.9)}12%,100%{opacity:1;transform:scale(1)}}
+@keyframes slide{to{opacity:1;transform:none}}
+.s4 .list div:nth-child(1){animation:slide .5s 12.4s forwards}
+.s4 .list div:nth-child(2){animation:slide .5s 12.8s forwards}
+.s4 .list div:nth-child(3){animation:slide .5s 13.2s forwards}
+.s4 .list div:nth-child(4){animation:slide .5s 13.6s forwards}
+.s4 .list div:nth-child(5){animation:slide .5s 14.0s forwards}
+.s5 .list div:nth-child(1){animation:slide .5s 16.4s forwards}
+.s5 .list div:nth-child(2){animation:slide .5s 16.8s forwards}
+.s5 .list div:nth-child(3){animation:slide .5s 17.2s forwards}
+.s5 .list div:nth-child(4){animation:slide .5s 17.6s forwards}
+@keyframes print{to{bottom:120px}}
+.s3 .ticket{animation:print 1.5s 9.5s ease-out forwards}
+@keyframes pulse{50%{transform:scale(1.08)}}
+.s6 .pill{animation:pulse 1.2s 21s infinite}
+</style></head><body>
+
+<div class="scene s1">
+  <div class="icon">🧾</div>
+  <h2>¿Sigues anotando tus ventas en libreta?</h2>
+</div>
+
+<div class="scene s2">
+  <h1>Tikete<br>y Factura</h1>
+  <p>Tu punto de venta completo<br>en el celular</p>
+  <div class="pill">100% sin internet</div>
+</div>
+
+<div class="scene s3">
+  <h2>Vende en segundos</h2>
+  <div class="phone">
+    <div class="t">Nueva venta</div>
+    <div class="row"><span>Refresco 600ml x2</span><b>$36.00</b></div>
+    <div class="row"><span>Queso 0.5 kg</span><b>$75.00</b></div>
+    <div class="row"><span>Pan dulce x3</span><b>$30.00</b></div>
+    <div class="tot"><span>Total</span><span>$141.00</span></div>
+    <div class="btn">Cobrar e imprimir</div>
+  </div>
+  <div class="ticket"><b>TICKET #0128</b><br>Refresco x2 ..$36.00<br>Queso 0.5kg ..$75.00<br>Pan x3 .......$30.00<br>------------------<br><b>TOTAL ......$141.00</b><br>¡Gracias por su compra!</div>
+</div>
+
+<div class="scene s4">
+  <h2>Todo tu negocio<br>en un solo lugar</h2>
+  <div class="list">
+    <div>📦 Inventario y stock mínimo</div>
+    <div>👥 Clientes, crédito y abonos</div>
+    <div>💰 Apertura y cierre de caja</div>
+    <div>📊 Reportes de ventas y gastos</div>
+    <div>📷 Lector de código de barras</div>
+  </div>
+</div>
+
+<div class="scene s5">
+  <h2>Comprobantes<br>profesionales</h2>
+  <div class="list">
+    <div>🖨️ Impresora Bluetooth 58/80 mm</div>
+    <div>📄 PDF A4 con tu logo y firma</div>
+    <div>📤 Comparte por WhatsApp</div>
+    <div>🔒 Respaldo de tus datos</div>
+  </div>
+</div>
+
+<div class="scene s6">
+  <div class="icon">🧾</div>
+  <h1>Tikete y Factura</h1>
+  <p>Vende más. Controla todo.</p>
+  <div class="pill">Descárgala en Google Play</div>
+  <p style="font-size:24px;margin-top:60px">Desarrollada por QZ Web Solutions</p>
+</div>
+</body></html>

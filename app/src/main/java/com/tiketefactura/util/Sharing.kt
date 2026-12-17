@@ -20,6 +20,11 @@ object Sharing {
             clipData = android.content.ClipData.newRawUri(file.name, uri)
         }, "Compartir ${file.name}"))
     }
+    fun text(context: Context, title: String, content: String) {
+        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"; putExtra(Intent.EXTRA_SUBJECT, title); putExtra(Intent.EXTRA_TEXT, content)
+        }, title))
+    }
     fun whatsapp(context: Context, file: File, doc: DocumentoConItems, client: Cliente?) {
         val content = uri(context, file)
         val intent = Intent(Intent.ACTION_SEND).apply {

@@ -1,5 +1,8 @@
 package com.tiketefactura.util
 
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
+
 import android.content.Context
 import android.graphics.*
 import android.graphics.pdf.PdfDocument
@@ -23,7 +26,7 @@ object PdfGenerator {
     fun encode(bitmap: Bitmap): String {
         val output = java.io.ByteArrayOutputStream()
         val scale = minOf(1f, 800f / maxOf(bitmap.width, bitmap.height))
-        val small = Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
+        val small = bitmap.scale((bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1))
         small.compress(Bitmap.CompressFormat.PNG, 100, output)
         return Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
     }
@@ -41,41 +44,41 @@ object PdfGenerator {
             page = pdf.startPage(PdfDocument.PageInfo.Builder(width, height, ++index).create()); y = margin
         }
         private fun room(h: Float) { if (page == null || y + h > height - margin) start() }
-        fun text(value: String, bold: Boolean = false, size: Float = if (thermal) 12f else 11f) {
+        fun text(value: String, bold: Boolean = false, size: Float = if (thermal) 11f else 10.5f) {
             paint.textSize = size; paint.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             value.split('\n').forEach { paragraph ->
                 var remaining = paragraph
-                if (remaining.isEmpty()) { room(size * 1.5f); y += size * 1.5f }
+                if (remaining.isEmpty()) { room(size * 1.4f); y += size * 1.4f }
                 while (remaining.isNotEmpty()) {
                     val fit = paint.breakText(remaining, true, width - 2 * margin, null).coerceAtLeast(1)
                     val cut = if (fit < remaining.length) remaining.lastIndexOf(' ', fit).takeIf { it > 0 } ?: fit else fit
-                    room(size * 1.5f); page!!.canvas.drawText(remaining.take(cut), margin, y + size, paint)
-                    y += size * 1.5f; remaining = remaining.drop(cut).trimStart()
+                    room(size * 1.4f); page!!.canvas.drawText(remaining.take(cut), margin, y + size, paint)
+                    y += size * 1.4f; remaining = remaining.drop(cut).trimStart()
                 }
             }
         }
-        fun centered(value: String, bold: Boolean = false, size: Float = if (thermal) 12f else 11f) {
+        fun centered(value: String, bold: Boolean = false, size: Float = if (thermal) 11f else 10.5f) {
             paint.textSize = size; paint.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             var remaining = value
             while (remaining.isNotEmpty()) {
                 val fit = paint.breakText(remaining, true, width - 2 * margin, null).coerceAtLeast(1)
                 val cut = if (fit < remaining.length) remaining.lastIndexOf(' ', fit).takeIf { it > 0 } ?: fit else fit
                 val line = remaining.take(cut)
-                room(size * 1.5f)
+                room(size * 1.4f)
                 page!!.canvas.drawText(line, (width - paint.measureText(line)) / 2f, y + size, paint)
-                y += size * 1.5f; remaining = remaining.drop(cut).trimStart()
+                y += size * 1.4f; remaining = remaining.drop(cut).trimStart()
             }
         }
-        fun row(left: String, right: String, bold: Boolean = false, size: Float = if (thermal) 12f else 11f) {
+        fun row(left: String, right: String, bold: Boolean = false, size: Float = if (thermal) 11f else 10.5f) {
             paint.textSize = size; paint.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             val rightWidth = paint.measureText(right)
             val leftWidth = (width - 2 * margin - rightWidth - paint.measureText("  ")).coerceAtLeast(width * .3f)
             val fit = paint.breakText(left, true, leftWidth, null).coerceAtLeast(1)
             val shownLeft = if (fit < left.length) left.take((fit - 1).coerceAtLeast(1)).trimEnd() + "…" else left
-            room(size * 1.6f)
+            room(size * 1.45f)
             page!!.canvas.drawText(shownLeft, margin, y + size, paint)
             page!!.canvas.drawText(right, width - margin - rightWidth, y + size, paint)
-            y += size * 1.6f
+            y += size * 1.45f
         }
         fun divider() {
             room(10f); paint.strokeWidth = if (thermal) 1.5f else 1f
@@ -100,7 +103,8 @@ object PdfGenerator {
         w.image(field("logoUri", current?.logoUri), 60f)
         w.centered(field("nombre", current?.nombre ?: "Mi Negocio"), true, 17f)
         field("eslogan", current?.eslogan).takeIf { it.isNotBlank() }?.let { w.centered(it) }
-        listOf(field("ruc", current?.ruc), field("direccion", current?.direccion)).filter { it.isNotBlank() }.forEach { w.centered(it) }
+        field("ruc", current?.ruc).takeIf { it.isNotBlank() }?.let { w.centered("RFC: $it") }
+        field("direccion", current?.direccion).takeIf { it.isNotBlank() }?.let { w.centered(it) }
         if (enabled("mostrarContactoTicket", current?.mostrarContactoTicket ?: true)) {
             field("telefono", current?.telefono).takeIf { it.isNotBlank() }?.let { w.centered("Contacto: $it") }
         }
@@ -108,7 +112,8 @@ object PdfGenerator {
             field("telefonoEmergencia", current?.telefonoEmergencia).takeIf { it.isNotBlank() }?.let { w.centered("Emergencias: $it", true) }
         }
         w.divider()
-        w.centered(d.tipo, true, 15f)
+        w.centered(if (d.tipo in setOf("NOTA", "FACTURA")) "NOTA DE VENTA" else d.tipo, true, 15f)
+        if (d.tipo in setOf("NOTA", "FACTURA")) w.centered("COMPROBANTE NO FISCAL · NO ES CFDI", true, 9f)
         w.centered(d.numero, true, 14f)
         w.centered(d.fecha)
         w.space()
@@ -116,14 +121,15 @@ object PdfGenerator {
         w.text("Cliente: ${d.clienteNombre}")
         w.text("Forma de pago: ${d.metodoPago}")
         w.text("Estado: ${d.estado}", true)
-        d.motivoAnulacion?.let { w.text("ANULADA: $it", true) }
+        d.motivoAnulacion?.let { w.text(if (d.estado == "ANULADA") "ANULADA: $it" else "DEVOLUCIÓN: $it", true) }
         w.divider()
-        w.text("PRODUCTOS", true)
+        w.text("PRODUCTOS Y SERVICIOS", true)
         fun unitName(unit: String) = when (unit) { "KG" -> "kg"; "L" -> "L"; else -> "pieza" }
         fun quantity(value: Double) = java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
+        val itemSize = if (full.items.size >= 8) 10f else 10.5f
         full.items.forEach { i ->
-            w.text(i.nombre, true)
-            w.row("${quantity(i.cantidad)} ${unitName(i.unidad)} x ${money(i.precio)}", money(i.subtotal))
+            w.text(i.nombre, true, itemSize)
+            w.row("${quantity(i.cantidad)} ${unitName(i.unidad)} x ${money(i.precio)}", money(i.subtotal), size = itemSize)
         }
         w.divider()
         w.text("RESUMEN", true)
@@ -175,7 +181,7 @@ object PdfGenerator {
                                     if (ranges.none { i in it.start..it.end }) continue
                                     if (signal?.isCanceled == true) { result?.onWriteCancelled(); return }
                                     source.openPage(i).use { original ->
-                                        val bitmap = Bitmap.createBitmap(original.width * 2, original.height * 2, Bitmap.Config.ARGB_8888)
+                                        val bitmap = createBitmap(original.width * 2, original.height * 2)
                                         bitmap.eraseColor(Color.WHITE)
                                         original.render(bitmap, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
                                         val page = selected.startPage(PdfDocument.PageInfo.Builder(original.width, original.height, i + 1).create())

@@ -14,12 +14,12 @@ android {
         applicationId = "com.tiketefactura.v2"
         minSdk = 24
         targetSdk = 36
-        versionCode = providers.gradleProperty("VERSION_CODE").orNull?.toIntOrNull() ?: 11
-        versionName = providers.gradleProperty("VERSION_NAME").orNull ?: "1.4.2"
+        versionCode = providers.gradleProperty("VERSION_CODE").orNull?.toIntOrNull() ?: 13
+        versionName = providers.gradleProperty("VERSION_NAME").orNull ?: "1.5.1"
 
         val revenueCatKey = providers.gradleProperty("REVENUECAT_GOOGLE_API_KEY").orNull.orEmpty()
         buildConfigField("String", "REVENUECAT_GOOGLE_API_KEY", "\"${revenueCatKey.replace("\"", "\\\"")}\"")
-        val freeTrialDays = providers.gradleProperty("FREE_TRIAL_DAYS").orNull?.toLongOrNull()?.coerceIn(1L, 365L) ?: 12L
+        val freeTrialDays = providers.gradleProperty("FREE_TRIAL_DAYS").orNull?.toLongOrNull()?.coerceIn(1L, 7L) ?: 7L
         buildConfigField("long", "FREE_TRIAL_DAYS", "${freeTrialDays}L")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -77,6 +77,7 @@ dependencies {
 
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation(platform("androidx.compose:compose-bom:2024.10.00"))
     implementation("androidx.compose.ui:ui")
@@ -107,6 +108,14 @@ dependencies {
     
     // Barcode Scanning (Placeholder for now, but ready for future)
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+
+    // Tareas periódicas para respaldos locales y alertas de inventario
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
+
+    // Solicitud de reseña integrada de Google Play
+    implementation("com.google.android.play:review:2.0.2")
+    implementation("com.google.android.play:review-ktx:2.0.2")
 
     // Suscripciones de Google Play administradas por RevenueCat
     implementation("com.revenuecat.purchases:purchases:10.15.1")

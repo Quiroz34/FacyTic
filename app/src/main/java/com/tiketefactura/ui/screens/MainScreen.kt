@@ -148,7 +148,7 @@ fun MainScreen(vm: MainViewModel = hiltViewModel()) {
             Box(Modifier.fillMaxSize().padding(padding).background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.surfaceContainerLow)))) {
                 Box(Modifier.widthIn(max = 1200.dp).fillMaxSize().align(Alignment.TopCenter).padding(horizontal = 16.dp)) {
                     Crossfade(targetState = tab, animationSpec = tween(180), label = "Cambio de sección") { currentTab -> when (currentTab) {
-                        0 -> Dashboard(docs, expenses, products, categories, clients, payments, refunds) { tab = it }
+                        0 -> Dashboard(docs, expenses, products, categories, clients, payments, refunds, company) { tab = it }
                         1 -> SaleScreen(vm, products, categories, clients, company) { tab = 2 }
                         2 -> ProductsScreen(vm, products, categories)
                         3 -> ClientsScreen(vm, clients, docs, payments)
@@ -168,7 +168,12 @@ fun MainScreen(vm: MainViewModel = hiltViewModel()) {
         completeTutorial(appContext)
         showInitialTutorial = false
     }
-    vm.receipt?.let { doc -> DocumentDialog(doc, company, { vm.receipt = null }, vm, clients.find { it.id == doc.documento.clienteId }) }
+    vm.receipt?.let { doc ->
+        DocumentDialog(doc, company, {
+            vm.receipt = null
+            (appContext as? Activity)?.let(InAppReview::afterSuccessfulSale)
+        }, vm, clients.find { it.id == doc.documento.clienteId })
+    }
     vm.paymentReceipt?.let { (client, list) ->
         val context = LocalContext.current
         AlertDialog(onDismissRequest = { vm.paymentReceipt = null }, title = { Text("Abono registrado") }, text = { Text("${client.nombre}\n${money(list.sumOf { it.monto })}\nSe generó el recibo de pago.") },
@@ -226,13 +231,19 @@ internal fun Choices(options: List<String>, value: String, onChange: (String) ->
         options.forEach { option -> FilterChip(
             selected = value == option,
             onClick = { onChange(option) },
-            label = { Text(option) },
+            label = { Text(when (option) {
+                "EFECTIVO" -> "Efectivo"; "TARJETA" -> "Tarjeta"; "TRANSFERENCIA" -> "Transferencia"; "CRÉDITO" -> "Crédito"
+                "PAGADA" -> "Pagada"; "PENDIENTE" -> "Pendiente"; "DEVUELTA_PARCIAL" -> "Devuelta parcialmente"; "ANULADA" -> "Anulada"
+                "PRODUCTO" -> "Producto"; "SERVICIO" -> "Servicio"; "PZA" -> "Pieza"; else -> option
+            }) },
             shape = RoundedCornerShape(12.dp),
             border = FilterChipDefaults.filterChipBorder(enabled = true, selected = value == option, borderColor = MaterialTheme.colorScheme.outlineVariant, selectedBorderColor = Color.Transparent),
             colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primaryContainer, selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer)
         ) }
     }
 }
+// `numeric` va antes de `modifier` porque muchas pantallas lo pasan por posición.
+@Suppress("ModifierParameter")
 @Composable
 internal fun Input(label: String, value: String, onChange: (String) -> Unit, numeric: Boolean = false, modifier: Modifier = Modifier, isError: Boolean = false, supportingText: String? = null) {
     OutlinedTextField(
@@ -266,19 +277,48 @@ internal fun Confirm(title: String, text: String, dismiss: () -> Unit, confirm: 
 }
 
 @Composable
-private fun Dashboard(docs: List<DocumentoConItems>, expenses: List<Gasto>, products: List<Producto>, categories: List<Categoria>, clients: List<Cliente>, payments: List<Abono>, refunds: List<Reembolso>, navigate: (Int) -> Unit) {
+private fun Dashboard(docs: List<DocumentoConItems>, expenses: List<Gasto>, products: List<Producto>, categories: List<Categoria>, clients: List<Cliente>, payments: List<Abono>, refunds: List<Reembolso>, company: Empresa?, navigate: (Int) -> Unit) {
     var period by rememberSaveable { mutableStateOf("Hoy") }
     val today = LocalDate.now()
     val since = when (period) { "Semana" -> today.minusDays(6); "Mes" -> today.withDayOfMonth(1); else -> today }
     fun included(date: String) = if (period == "Todo") true else BusinessRules.datePart(date)?.let { !it.isBefore(since) && !it.isAfter(today) } == true
     val active = docs.filter { it.documento.estado != "ANULADA" && included(it.documento.fecha) }
     val sales = active.sumOf { it.documento.total }; val tax = active.sumOf { it.documento.impuesto }; val costs = active.sumOf { it.documento.costoTotal }
+    val activeById = active.associateBy { it.documento.id }
+    val partialReturns = refunds.filter { included(it.fecha) && it.documentoId in activeById }
+    val returned = partialReturns.sumOf { it.monto }
+    val netSales = sales - returned
+    val returnedTax = partialReturns.sumOf { refund -> activeById[refund.documentoId]?.documento?.let { if (it.total > 0) refund.monto * it.impuesto / it.total else 0.0 } ?: 0.0 }
+    val returnedCosts = partialReturns.sumOf { refund -> activeById[refund.documentoId]?.documento?.let { if (it.total > 0) refund.monto * it.costoTotal / it.total else 0.0 } ?: 0.0 }
     val spending = expenses.filter { it.monto > 0 && included(it.fecha) }.sumOf { it.monto }
     val purchases = expenses.filter { it.monto > 0 && included(it.fecha) && BusinessRules.key(it.categoria) == BusinessRules.key("Mercancía") }.sumOf { it.monto }
     val collected = docs.filter { included(it.documento.fecha) }.filter { it.documento.metodoPago != "CRÉDITO" }.sumOf { it.documento.total } + payments.filter { included(it.fecha) }.sumOf { it.monto } - refunds.filter { included(it.fecha) }.sumOf { it.monto }
     val operating = spending - purchases
-    val result = sales - tax - costs - operating
+    val result = netSales - (tax - returnedTax) - (costs - returnedCosts) - operating
+    val averageTicket = if (active.isEmpty()) 0.0 else netSales / active.size
+    val inventoryValue = products.filter { it.tipo != BusinessRepository.TYPE_SERVICE }.sumOf { it.stock * it.costo }
+    val setup = listOf(
+        Triple("Configura tu negocio", company != null && company.nombre.isNotBlank() && company.nombre != "Mi Negocio", 8),
+        Triple("Agrega un producto o servicio", products.isNotEmpty(), 2),
+        Triple("Registra tu primera venta", docs.isNotEmpty(), 1),
+        Triple("Agrega un cliente", clients.isNotEmpty(), 3)
+    )
+    val setupDone = setup.count { it.second }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)) {
+        if (setupDone < setup.size) item { CardBlock("Pon tu negocio en marcha") {
+            Text("Completa estos pasos y empieza a vender con confianza.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            LinearProgressIndicator(progress = { setupDone.toFloat() / setup.size }, modifier = Modifier.fillMaxWidth())
+            Text("$setupDone de ${setup.size} completados", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            setup.forEach { (label, complete, destination) ->
+                Surface(onClick = { if (!complete) navigate(destination) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = if (complete) MaterialTheme.colorScheme.primaryContainer.copy(alpha = .45f) else MaterialTheme.colorScheme.surfaceContainerLow) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(if (complete) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked, null, tint = if (complete) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.width(10.dp)); Text(label, Modifier.weight(1f), fontWeight = if (complete) FontWeight.Normal else FontWeight.SemiBold)
+                        if (!complete) Icon(Icons.Default.ChevronRight, null)
+                    }
+                }
+            }
+        } }
         item { Choices(listOf("Hoy", "Semana", "Mes", "Todo"), period) { period = it } }
         item {
             Card(
@@ -289,19 +329,23 @@ private fun Dashboard(docs: List<DocumentoConItems>, expenses: List<Gasto>, prod
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Ventas $period", color = MaterialTheme.colorScheme.onPrimary.copy(alpha = .72f), style = MaterialTheme.typography.labelLarge)
-                            Text(money(sales), color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.headlineLarge)
+                            Text(money(netSales), color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.headlineLarge)
                         }
                         Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.onPrimary.copy(alpha = .12f)) {
                             Icon(Icons.AutoMirrored.Filled.TrendingUp, null, Modifier.padding(13.dp).size(26.dp), tint = MaterialTheme.colorScheme.onPrimary)
                         }
                     }
-                    Text("${active.size} operaciones · ${money(collected)} cobrado", color = MaterialTheme.colorScheme.onPrimary.copy(alpha = .78f), style = MaterialTheme.typography.bodyMedium)
+                    Text("${active.size} operaciones · ${money(collected)} cobrado${if (returned > 0) " · ${money(returned)} devuelto" else ""}", color = MaterialTheme.colorScheme.onPrimary.copy(alpha = .78f), style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
         item { Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MetricCard("Resultado", money(result), Icons.Default.AutoGraph, result >= 0, Modifier.weight(1f))
             MetricCard("Por cobrar", money(clients.sumOf { it.deuda }), Icons.Default.Schedule, true, Modifier.weight(1f))
+        } }
+        item { Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            MetricCard("Ticket promedio", money(averageTicket), Icons.Default.Receipt, true, Modifier.weight(1f))
+            MetricCard("Valor inventario", money(inventoryValue), Icons.Default.Inventory, true, Modifier.weight(1f))
         } }
         item { Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             QuickAction("Nueva venta", "Crear cobro", Icons.Default.AddShoppingCart, true, { navigate(1) }, Modifier.weight(1f))
@@ -334,7 +378,7 @@ private fun Dashboard(docs: List<DocumentoConItems>, expenses: List<Gasto>, prod
         item { CardBlock("Estadísticas de productos y servicios") {
             val quantities = active.flatMap { it.items }.filter { it.productoId != null }.groupBy { it.productoId!! }.mapValues { (_, lines) -> lines.sumOf { it.cantidad } }
             val categoryNames = categories.associate { it.id to it.nombre }
-            fun kind(product: Producto): String = if (categoryNames[product.categoriaId]?.trim()?.lowercase()?.startsWith("servicio") == true) "Servicio" else "Producto"
+            fun kind(product: Producto): String = if (product.tipo == com.tiketefactura.data.BusinessRepository.TYPE_SERVICE) "Servicio" else "Producto"
             val sold = products.map { it to (quantities[it.id] ?: 0.0) }
             val best = sold.maxByOrNull { it.second }
             val least = sold.filter { it.second > 0.0 }.minByOrNull { it.second }
@@ -350,7 +394,7 @@ private fun Dashboard(docs: List<DocumentoConItems>, expenses: List<Gasto>, prod
             }
         } }
         item { CardBlock("Inventario bajo") {
-            val low = products.filter { it.stock <= it.stockMinimo }
+            val low = products.filter { it.tipo != BusinessRepository.TYPE_SERVICE && it.stock <= it.stockMinimo }
             if (low.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.CheckCircle, null, tint = MaterialTheme.colorScheme.tertiary); Spacer(Modifier.width(8.dp)); Text("Todo está en orden", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             low.forEach { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(it.nombre); Text("${it.stock} / mín. ${it.stockMinimo}", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold) } }
             TextButton(onClick = { navigate(5) }) { Text("Gestionar inventario") }

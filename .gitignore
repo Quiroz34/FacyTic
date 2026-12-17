@@ -18,3 +18,7 @@ captures/
 
 # El APK final se publica de forma explícita en releases/.
 releases/*.apk
+
+# Dependencias de Node (material promocional)
+node_modules/
+*.webm

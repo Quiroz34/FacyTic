@@ -68,7 +68,9 @@ data class Producto(
     val stockMinimo: Double = 5.0,
     val proveedor: String = "",
     val unidad: String = "PZA",
-    val favorito: Boolean = false
+    val favorito: Boolean = false,
+    val tipo: String = "PRODUCTO",
+    val imagen: String? = null
 )
 
 @Dao
@@ -119,7 +121,7 @@ interface GastoDao {
     @Query("SELECT * FROM gastos ORDER BY id DESC")
     fun getAll(): Flow<List<Gasto>>
     @Insert
-    suspend fun insert(g: Gasto)
+    suspend fun insert(g: Gasto): Long
     @Update
     suspend fun update(g: Gasto)
     @Delete
@@ -138,7 +140,7 @@ data class Empresa(
     val mensajePie: String? = "¡Gracias por su preferencia!",
     val logoUri: String? = null,
     val impuestoActivo: Boolean = true,
-    val impuestoPorcentaje: Double = 15.0,
+    val impuestoPorcentaje: Double = 16.0,
     val permitirSinStock: Boolean = false,
     val formatoPapel: String = "A4",
     val mostrarContactoTicket: Boolean = true,
@@ -154,7 +156,7 @@ interface EmpresaDao {
     suspend fun insert(e: Empresa)
 }
 
-// --- FACTURA / TICKET ---
+// --- NOTA DE VENTA / TICKET ---
 @Entity(tableName = "documentos")
 data class Documento(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
@@ -260,6 +262,8 @@ interface OperacionesDao {
     @Query("SELECT * FROM reembolsos ORDER BY id DESC")
     fun reembolsos(): Flow<List<Reembolso>>
     @Insert suspend fun insertReembolso(r: Reembolso): Long
+    @Query("SELECT * FROM devolucion_items ORDER BY id DESC") fun devolucionItems(): Flow<List<DevolucionItem>>
+    @Insert suspend fun insertDevolucionItems(items: List<DevolucionItem>)
     @Query("SELECT * FROM abonos ORDER BY id DESC")
     fun abonos(): Flow<List<Abono>>
     @Query("SELECT * FROM cajas ORDER BY id DESC")
@@ -282,10 +286,96 @@ data class Reembolso(
     val motivo: String
 )
 
+@Entity(tableName = "devolucion_items")
+data class DevolucionItem(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val reembolsoId: Int,
+    val documentoItemId: Int,
+    val productoId: Int?,
+    val productoNombre: String,
+    val cantidad: Double,
+    val subtotal: Double
+)
+
+@Entity(tableName = "proveedores")
+data class Proveedor(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val nombre: String,
+    val telefono: String? = null,
+    val correo: String? = null,
+    val notas: String? = null
+)
+
+@Dao
+interface ProveedorDao {
+    @Query("SELECT * FROM proveedores ORDER BY nombre") fun getAll(): Flow<List<Proveedor>>
+    @Insert suspend fun insert(value: Proveedor): Long
+    @Update suspend fun update(value: Proveedor)
+    @Delete suspend fun delete(value: Proveedor)
+}
+
+@Entity(tableName = "compras")
+data class Compra(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val proveedorId: Int? = null,
+    val proveedorNombre: String,
+    val fecha: String,
+    val total: Double,
+    val metodo: String,
+    val notas: String = "",
+    val gastoId: Int? = null
+)
+
+@Entity(tableName = "compra_items")
+data class CompraItem(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val compraId: Int,
+    val productoId: Int,
+    val productoNombre: String,
+    val cantidad: Double,
+    val costo: Double,
+    val subtotal: Double
+)
+
+data class CompraConItems(
+    @Embedded val compra: Compra,
+    @Relation(parentColumn = "id", entityColumn = "compraId") val items: List<CompraItem>
+)
+
+@Dao
+interface CompraDao {
+    @Transaction @Query("SELECT * FROM compras ORDER BY id DESC") fun getAll(): Flow<List<CompraConItems>>
+    @Insert suspend fun insert(value: Compra): Long
+    @Insert suspend fun insertItems(values: List<CompraItem>)
+}
+
+@Entity(tableName = "cotizaciones")
+data class Cotizacion(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val numero: String,
+    val fecha: String,
+    val clienteNombre: String,
+    val clienteId: Int? = null,
+    val itemsJson: String,
+    val descuento: Double,
+    val impuestoPorcentaje: Double,
+    val total: Double,
+    val tipo: String,
+    val estado: String = "ABIERTA"
+)
+
+@Dao
+interface CotizacionDao {
+    @Query("SELECT * FROM cotizaciones ORDER BY id DESC") fun getAll(): Flow<List<Cotizacion>>
+    @Insert suspend fun insert(value: Cotizacion): Long
+    @Update suspend fun update(value: Cotizacion)
+    @Delete suspend fun delete(value: Cotizacion)
+}
+
 // --- DATABASE ---
 @Database(
-    entities = [Producto::class, Empresa::class, Documento::class, DocumentoItem::class, Categoria::class, Cliente::class, Gasto::class, InventarioMovimiento::class, Abono::class, Caja::class, Reembolso::class],
-    version = 10,
+    entities = [Producto::class, Empresa::class, Documento::class, DocumentoItem::class, Categoria::class, Cliente::class, Gasto::class, InventarioMovimiento::class, Abono::class, Caja::class, Reembolso::class, DevolucionItem::class, Proveedor::class, Compra::class, CompraItem::class, Cotizacion::class],
+    version = 12,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -297,4 +387,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun clienteDao(): ClienteDao
     abstract fun gastoDao(): GastoDao
     abstract fun inventarioDao(): InventarioDao
+    abstract fun proveedorDao(): ProveedorDao
+    abstract fun compraDao(): CompraDao
+    abstract fun cotizacionDao(): CotizacionDao
 }

@@ -1,5 +1,6 @@
 package com.tiketefactura.ui.screens
 
+import androidx.core.content.edit
 import android.Manifest
 import android.content.Intent
 import android.provider.Settings
@@ -55,7 +56,7 @@ internal fun PrinterDialog(vm: MainViewModel, doc: DocumentoConItems?, company: 
         }
     }, confirmButton = { TextButton(enabled = selected.isNotBlank() && !vm.busy, onClick = {
         val address = selected; val width = paper; val mode = legacy
-        preferences.edit().putString("address", address).putString("paper", width).putBoolean("legacy", mode).apply()
+        preferences.edit { putString("address", address).putString("paper", width).putBoolean("legacy", mode) }
         if (doc == null) { vm.message = "Impresora guardada"; dismiss() }
         else vm.action("Ticket enviado. Comprueba la salida en la impresora.", after = dismiss) {
             val file = PdfGenerator.create(context, doc, company, width)

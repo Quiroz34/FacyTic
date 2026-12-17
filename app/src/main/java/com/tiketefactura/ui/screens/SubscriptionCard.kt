@@ -1,5 +1,6 @@
 package com.tiketefactura.ui.screens
 
+import androidx.core.net.toUri
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.*
@@ -23,8 +24,6 @@ import com.revenuecat.purchases.ui.revenuecatui.ExperimentalPreviewRevenueCatUIP
 import com.revenuecat.purchases.ui.revenuecatui.PaywallDialog
 import com.revenuecat.purchases.ui.revenuecatui.PaywallDialogOptions
 import com.tiketefactura.BuildConfig
-import java.util.concurrent.TimeUnit
-import kotlin.math.ceil
 
 internal const val PREMIUM_ENTITLEMENT = "premium"
 
@@ -37,7 +36,6 @@ internal fun SubscriptionCard() {
     var showPaywall by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
-    var trialDaysRemaining by remember { mutableStateOf<Int?>(null) }
 
     fun refresh() {
         if (!configured) return
@@ -45,9 +43,6 @@ internal fun SubscriptionCard() {
         Purchases.sharedInstance.getCustomerInfo(object : ReceiveCustomerInfoCallback {
             override fun onReceived(customerInfo: CustomerInfo) {
                 active = customerInfo.entitlements.active.containsKey(PREMIUM_ENTITLEMENT)
-                val trustedNow = maxOf(System.currentTimeMillis(), customerInfo.requestDate.time)
-                val remainingMillis = customerInfo.firstSeen.time + TimeUnit.DAYS.toMillis(BuildConfig.FREE_TRIAL_DAYS) - trustedNow
-                trialDaysRemaining = ceil(remainingMillis.coerceAtLeast(0L).toDouble() / TimeUnit.DAYS.toMillis(1).toDouble()).toInt()
                 busy = false
             }
 
@@ -87,8 +82,7 @@ internal fun SubscriptionCard() {
                 )
                 Text(
                     if (active == true) "Tu acceso Premium está disponible en este dispositivo."
-                    else trialDaysRemaining?.takeIf { it > 0 }?.let { "Te quedan $it día(s) de prueba gratuita." }
-                        ?: "Elige un plan para continuar usando todas las funciones.",
+                    else "Conoce los planes disponibles o restaura una compra anterior.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -107,7 +101,7 @@ internal fun SubscriptionCard() {
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !busy,
                 onClick = {
-                    val uri = Uri.parse("https://play.google.com/store/account/subscriptions?package=${context.packageName}")
+                    val uri = "https://play.google.com/store/account/subscriptions?package=${context.packageName}".toUri()
                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
                         .onFailure { message = "No se pudo abrir la administración de Google Play." }
                 }

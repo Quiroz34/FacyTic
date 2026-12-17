@@ -19,7 +19,7 @@ Para generar solamente el APK: ` .\dev.ps1 -Apk`. Queda en `app\build\outputs\ap
 
 - Ventas con cantidades decimales, búsqueda, lectura de código desde una foto de cámara, descuentos, impuesto configurable, efectivo/cambio, tarjeta, transferencia y crédito.
 - Guardado transaccional de venta, partidas, inventario y deuda. Folios consecutivos y comprobante obtenido del registro guardado.
-- Productos con precio, costo, código de barras, proveedor, unidad de venta (pieza, kg o L) y stock mínimo; kilos y litros admiten fracciones como 0.5; entradas y ajustes con motivo e historial.
+- Productos con precio, costo, código de barras, proveedor, unidad de venta (pieza, kg o L) y stock mínimo; y servicios que se venden sin controlar existencias. Kilos y litros admiten fracciones como 0.5; las entradas y ajustes conservan motivo e historial.
 - Clientes editables, estados de cuenta, abonos por comprobante o por antigüedad y recibos PDF.
 - Cancelación/devolución completa con reposición de inventario y registro del reembolso. El reembolso en efectivo requiere caja abierta; los cierres anteriores se conservan.
 - Apertura, cierre y diferencia de caja; cobros por método. Las operaciones sin caja abierta no se incluyen en un cierre.

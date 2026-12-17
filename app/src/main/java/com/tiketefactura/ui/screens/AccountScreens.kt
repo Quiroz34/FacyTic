@@ -47,6 +47,11 @@ private fun AccountDialog(vm: MainViewModel, client: Cliente, docs: List<Documen
         Choices(listOf("Más antiguas") + docs.filter { it.documento.estado == "PENDIENTE" }.map { it.documento.numero }, docs.find { it.documento.id == document }?.documento?.numero ?: "Más antiguas") { label -> document = docs.find { it.documento.numero == label }?.documento?.id }
         Input("Monto del abono", amount, { amount = it }, true); Choices(methods.filter { it != "CRÉDITO" }, method) { method = it }
         Button(enabled = !vm.busy && client.deuda > 0, onClick = { try { val value = number(amount); var saved = emptyList<Abono>(); vm.action("Abono registrado", after = { amount = ""; vm.paymentReceipt = client to saved }) { saved = vm.repository.payment(client.id, value, method, document) } } catch (e: Exception) { vm.error = e.message } }) { Text("Registrar abono") }
+        OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
+            val pending = docs.filter { it.documento.estado != "ANULADA" && it.documento.total > it.documento.abonado }
+            val detail = pending.joinToString("\n") { "${it.documento.numero}: ${money(it.documento.total - it.documento.abonado)}" }
+            Sharing.text(context, "Estado de cuenta", "Hola ${client.nombre}. Tu saldo actual es ${money(client.deuda)}.${if (detail.isBlank()) "" else "\n\nComprobantes pendientes:\n$detail"}")
+        }) { Text("Compartir estado de cuenta") }
         Text("Comprobantes", fontWeight = FontWeight.Bold)
         docs.forEach { d -> TextButton(onClick = { vm.receipt = d }) { Text("${d.documento.numero} · ${d.documento.estado} · saldo ${money(if (d.documento.estado == "ANULADA") 0.0 else d.documento.total - d.documento.abonado)}") } }
         Text("Abonos", fontWeight = FontWeight.Bold); if (payments.isEmpty()) Text("Sin abonos registrados en esta versión")
@@ -60,7 +65,8 @@ internal fun HistoryScreen(vm: MainViewModel, docs: List<DocumentoConItems>, com
     var query by rememberSaveable { mutableStateOf("") }; var start by rememberSaveable { mutableStateOf("") }; var end by rememberSaveable { mutableStateOf("") }
     var method by rememberSaveable { mutableStateOf("Todos") }; var state by rememberSaveable { mutableStateOf("Todos") }
     var type by rememberSaveable { mutableStateOf("Todos") }; var period by rememberSaveable { mutableStateOf("Todos") }
-    var selected by remember { mutableStateOf<DocumentoConItems?>(null) }; var cancel by remember { mutableStateOf<DocumentoConItems?>(null) }
+    var selected by remember { mutableStateOf<DocumentoConItems?>(null) }; var cancel by remember { mutableStateOf<DocumentoConItems?>(null) }; var partial by remember { mutableStateOf<DocumentoConItems?>(null) }
+    val returnedItems by vm.db.operacionesDao().devolucionItems().collectAsState(initial = emptyList())
     val context = LocalContext.current
     val from = BusinessRules.datePart(start); val until = BusinessRules.datePart(end)
     val datePattern = Regex("\\d{4}-\\d{2}-\\d{2}")
@@ -68,22 +74,23 @@ internal fun HistoryScreen(vm: MainViewModel, docs: List<DocumentoConItems>, com
     val today = java.time.LocalDate.now()
     val periodStart = when (period) { "Hoy" -> today; "7 días" -> today.minusDays(6); "Este mes" -> today.withDayOfMonth(1); else -> null }
     val filtered = docs.filter { full -> val d = full.documento; val day = BusinessRules.datePart(d.fecha)
-        validDates && (d.numero.contains(query, true) || d.clienteNombre.orEmpty().contains(query, true)) && (method == "Todos" || d.metodoPago == method) && (state == "Todos" || d.estado == state) && (type == "Todos" || d.tipo == type) &&
+        validDates && (d.numero.contains(query, true) || d.clienteNombre.orEmpty().contains(query, true)) && (method == "Todos" || d.metodoPago == method) && (state == "Todos" || d.estado == state) && (type == "Todos" || d.tipo == type || type == "NOTA" && d.tipo == "FACTURA") &&
             (periodStart == null || day != null && !day.isBefore(periodStart) && !day.isAfter(today)) &&
             (from == null || day != null && !day.isBefore(from)) && (until == null || day != null && !day.isAfter(until)) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Input("Buscar folio o cliente", query, { query = it })
         Text("Período", fontWeight = FontWeight.SemiBold); Choices(listOf("Hoy", "7 días", "Este mes", "Todos"), period) { period = it }
-        Text("Tipo de comprobante", fontWeight = FontWeight.SemiBold); Choices(listOf("Todos", "TICKET", "FACTURA"), type) { type = it }
+        Text("Tipo de comprobante", fontWeight = FontWeight.SemiBold); Choices(listOf("Todos", "Ticket", "Nota de venta"), when (type) { "TICKET" -> "Ticket"; "FACTURA", "NOTA" -> "Nota de venta"; else -> "Todos" }) { type = when (it) { "Ticket" -> "TICKET"; "Nota de venta" -> "NOTA"; else -> "Todos" } }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Input("Desde AAAA-MM-DD", start, { start = it }, modifier = Modifier.weight(1f)); Input("Hasta AAAA-MM-DD", end, { end = it }, modifier = Modifier.weight(1f)) }
         if (!validDates) Text("Revisa el formato o el orden de las fechas", color = MaterialTheme.colorScheme.error)
-        Choices(listOf("Todos") + methods, method) { method = it }; Choices(listOf("Todos", "PAGADA", "PENDIENTE", "ANULADA"), state) { state = it }
+        Choices(listOf("Todos") + methods, method) { method = it }; Choices(listOf("Todos", "PAGADA", "PENDIENTE", "DEVUELTA_PARCIAL", "ANULADA"), state) { state = it }
         TextButton(onClick = { vm.action("CSV preparado") { val f = File(context.cacheDir, "Ventas.csv"); f.writeText(Sharing.csv(filtered)); withContext(Dispatchers.Main) { Sharing.file(context, f, "text/csv") } } }) { Text("Exportar resultados a CSV") }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
             if (filtered.isEmpty()) item { Empty("No hay comprobantes con estos filtros") }
             items(filtered, key = { it.documento.id }) { full -> val d = full.documento; CardBlock("${d.numero} · ${money(d.total)}") {
                 Text("${d.clienteNombre} · ${d.fecha}"); Text("${d.metodoPago} · ${d.estado}")
-                Row { Button(onClick = { selected = full }) { Text("Ver y enviar") }; if (d.estado != "ANULADA") TextButton(onClick = { cancel = full }) { Text("Cancelar / devolver") } }
+                Button(onClick = { selected = full }, modifier = Modifier.fillMaxWidth()) { Text("Ver y enviar") }
+                Row { TextButton(onClick = { vm.repeatSale(full); vm.message = "Venta cargada. Abre Nueva venta para revisarla." }) { Text("Repetir") }; if (d.estado != "ANULADA") TextButton(onClick = { partial = full }) { Text("Devolver productos") }; if (d.estado != "ANULADA" && d.estado != "DEVUELTA_PARCIAL") TextButton(onClick = { cancel = full }) { Text("Cancelar todo") } }
             } }
         }
     }
@@ -91,13 +98,38 @@ internal fun HistoryScreen(vm: MainViewModel, docs: List<DocumentoConItems>, com
     cancel?.let { full -> FormDialog("Cancelar y devolver venta completa", listOf(Field("r", "Motivo y confirmación del reembolso")), { cancel = null }) { values, close ->
         vm.action("Venta anulada e inventario restituido", after = close) { vm.repository.cancel(full.documento.id, values.getValue("r")) }
     } }
+    partial?.let { full -> PartialRefundDialog(vm, full, returnedItems, { partial = null }) }
+}
+
+@Composable
+private fun PartialRefundDialog(vm: MainViewModel, full: DocumentoConItems, returned: List<DevolucionItem>, dismiss: () -> Unit) {
+    val quantities = remember(full.documento.id) { mutableStateMapOf<Int, String>() }
+    var reason by remember { mutableStateOf("") }; var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(onDismissRequest = dismiss, title = { Text("Devolver productos") }, text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Indica solamente lo que el cliente devuelve. El inventario y el reembolso se ajustarán juntos.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        full.items.forEach { item ->
+            val already = returned.filter { it.documentoItemId == item.id }.sumOf { it.cantidad }
+            val available = (item.cantidad - already).coerceAtLeast(0.0)
+            if (available > 0) Input("${item.nombre} (máximo ${formatQuantity(available, item.unidad)})", quantities[item.id].orEmpty(), { quantities[item.id] = it }, true)
+            else Text("${item.nombre}: devuelto por completo", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Input("Motivo de la devolución", reason, { reason = it })
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    } }, confirmButton = { Button(enabled = !vm.busy, onClick = {
+        runCatching {
+            val values = quantities.mapValues { (_, raw) -> raw.trim().takeIf { it.isNotBlank() }?.let(::number) ?: 0.0 }
+            require(values.values.any { it > 0 }) { "Indica una cantidad a devolver" }; require(reason.isNotBlank()) { "Escribe el motivo" }
+            vm.action("Devolución registrada", after = dismiss) { vm.repository.partialRefund(full.documento.id, values, reason) }
+        }.onFailure { error = it.message }
+    }) { Text("Confirmar devolución") } }, dismissButton = { TextButton(onClick = dismiss) { Text("Cancelar") } })
 }
 @Composable
 internal fun DocumentDialog(full: DocumentoConItems, company: Empresa?, dismiss: () -> Unit, vm: MainViewModel, client: Cliente? = null) {
     val context = LocalContext.current; val d = full.documento
     var bluetooth by remember { mutableStateOf(false) }
     AlertDialog(onDismissRequest = dismiss, title = { Column { Text("Comprobante listo"); Text(d.numero, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) } }, text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("${d.tipo} · ${d.estado}", fontWeight = FontWeight.Bold); Text("${d.clienteNombre} · ${d.fecha}"); Text("Pago: ${d.metodoPago}"); full.items.forEach { Text("${it.cantidad} × ${it.nombre}: ${money(it.subtotal)}") }
+        Text("${if (d.tipo in setOf("NOTA", "FACTURA")) "NOTA DE VENTA" else d.tipo} · ${d.estado}", fontWeight = FontWeight.Bold); Text("${d.clienteNombre} · ${d.fecha}"); Text("Pago: ${d.metodoPago}"); full.items.forEach { Text("${it.cantidad} × ${it.nombre}: ${money(it.subtotal)}") }
+        if (d.tipo in setOf("NOTA", "FACTURA")) Text("Comprobante comercial no fiscal; no es CFDI.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("Subtotal: ${money(d.subtotal)}\nDescuento: ${money(d.descuento)}\nImpuesto: ${money(d.impuesto)}\nTotal: ${money(d.total)}")
         if (d.metodoPago == "CRÉDITO") Text("Abonado: ${money(d.abonado)} · Saldo: ${money(if (d.estado == "ANULADA") 0.0 else d.total - d.abonado)}")
         d.motivoAnulacion?.let { Text("Motivo: $it") }; if (!d.firma.isNullOrBlank()) Text("Incluye firma del cliente")
