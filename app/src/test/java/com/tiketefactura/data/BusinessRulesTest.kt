@@ -41,4 +41,11 @@ class BusinessRulesTest {
         assertEquals("2026-10-17", BusinessRules.datePart("2026-10-17 12:00:00").toString())
         assertEquals("\"Nombre, \"\"especial\"\"\"", BusinessRules.csvCell("Nombre, \"especial\""))
     }
+    @Test fun roundsDecimalQuantitiesWithoutFloatingPointNoise() {
+        var qty = 0.0
+        repeat(3) { qty = BusinessRules.quantity(qty + 0.1) }
+        assertEquals(0.3, qty, 0.0)
+        assertEquals(0.6, BusinessRules.quantity(0.7 - 0.1), 0.0)
+        assertEquals(11.7, BusinessRules.quantity(12.0 - 0.3), 0.0)
+    }
 }

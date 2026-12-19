@@ -3,9 +3,13 @@ package com.tiketefactura.ui.screens
 import androidx.core.content.edit
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -13,8 +17,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tiketefactura.data.BusinessRepository
+import com.tiketefactura.data.BusinessRules
 import com.tiketefactura.data.local.*
 import com.tiketefactura.util.*
 import kotlinx.coroutines.*
@@ -25,16 +31,48 @@ import java.time.LocalDate
 internal fun ExpensesScreen(vm: MainViewModel, expenses: List<Gasto>) {
     var add by remember { mutableStateOf(false) }; var deleting by remember { mutableStateOf<Gasto?>(null) }
     var editing by remember { mutableStateOf<Gasto?>(null) }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Button(onClick = { add = true }) { Text("Registrar gasto") }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-            if (expenses.isEmpty()) item { Empty("Aún no hay gastos registrados") }
-            items(expenses, key = { it.id }) { g -> CardBlock(g.descripcion) {
-                Text("${money(g.monto)} · ${g.fecha} · ${g.categoria} · ${g.metodo}")
-                if (g.monto < 0) Text("Abono antiguo: excluido de los gastos y del resultado estimado") else Row {
-                    TextButton(onClick = { editing = g }) { Text("Editar") }; TextButton(onClick = { deleting = g }) { Text("Eliminar") }
+    val monthStart = LocalDate.now().withDayOfMonth(1)
+    val monthTotal = expenses.filter { g -> g.monto > 0 && BusinessRules.datePart(g.fecha)?.let { !it.isBefore(monthStart) } == true }.sumOf { it.monto }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Gastos de este mes", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(money(monthTotal), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                 }
-            } }
+                Button(onClick = { add = true }, shape = RoundedCornerShape(12.dp)) {
+                    Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Registrar")
+                }
+            }
+        }
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+            if (expenses.isEmpty()) item { Empty("Aún no hay gastos registrados", "Registrar primer gasto") { add = true } }
+            items(expenses, key = { it.id }) { g ->
+                val (methodLabel, _) = paymentMethodMeta(g.metodo)
+                Card(
+                    Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                Text(g.descripcion, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${g.categoria} · $methodLabel · ${g.fecha}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Text(money(g.monto), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+                        }
+                        if (g.monto < 0) Text("Abono antiguo: excluido de los gastos y del resultado estimado", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { editing = g }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) { Text("Editar", style = MaterialTheme.typography.labelMedium) }
+                            TextButton(onClick = { deleting = g }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) { Text("Eliminar", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error) }
+                        }
+                    }
+                }
+            }
         }
     }
     if (add) ExpenseEditor(vm, null) { add = false }
@@ -51,26 +89,76 @@ private fun ExpenseEditor(vm: MainViewModel, existing: Gasto?, dismiss: () -> Un
 }
 @Composable
 internal fun CashScreen(vm: MainViewModel, boxes: List<Caja>, docs: List<DocumentoConItems>, payments: List<Abono>, expenses: List<Gasto>, refunds: List<Reembolso>) {
+    val context = LocalContext.current
     var open by remember { mutableStateOf(false) }; var close by remember { mutableStateOf(false) }
     val active = boxes.find { it.cierre == null }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
         item { CardBlock(if (active == null) "Caja cerrada" else "Caja #${active.id} abierta") {
-            if (active == null) Button(onClick = { open = true }) { Text("Abrir caja") } else {
-                Text("Apertura: ${active.apertura} · Fondo: ${money(active.fondo)}")
-                methods.filter { it != "CRÉDITO" }.forEach { m -> val collected = docs.filter { it.documento.cajaId == active.id && it.documento.metodoPago == m }.sumOf { it.documento.total } + payments.filter { it.cajaId == active.id && it.metodo == m }.sumOf { it.monto } - refunds.filter { it.cajaId == active.id && it.metodo == m }.sumOf { it.monto }; Text("Cobros $m: ${money(collected)}") }
-                Text("Efectivo esperado: ${money(BusinessRepository.expectedCash(active, docs, payments, expenses, refunds))}", fontWeight = FontWeight.Bold)
-                Button(onClick = { close = true }) { Text("Cerrar y contar caja") }
+            if (active == null) Button(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) { Text("Abrir caja") } else {
+                val expected = BusinessRepository.expectedCash(active, docs, payments, expenses, refunds)
+                val byMethod = methods.filter { it != "CRÉDITO" }.map { m ->
+                    val collected = docs.filter { it.documento.cajaId == active.id && it.documento.metodoPago == m }.sumOf { it.documento.total } +
+                        payments.filter { it.cajaId == active.id && it.metodo == m }.sumOf { it.monto } -
+                        refunds.filter { it.cajaId == active.id && it.metodo == m }.sumOf { it.monto }
+                    paymentMethodMeta(m).first to collected
+                }
+                val cashExpenses = expenses.filter { it.cajaId == active.id && it.monto > 0 && it.metodo == "EFECTIVO" }.sumOf { it.monto }
+                Text("Apertura: ${active.apertura}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Fondo inicial", color = MaterialTheme.colorScheme.onSurfaceVariant); Text(money(active.fondo), fontWeight = FontWeight.SemiBold) }
+                byMethod.forEach { (label, value) ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Cobros $label", color = MaterialTheme.colorScheme.onSurfaceVariant); Text(money(value), fontWeight = FontWeight.SemiBold) }
+                }
+                if (cashExpenses > 0) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Gastos en efectivo", color = MaterialTheme.colorScheme.onSurfaceVariant); Text("-${money(cashExpenses)}", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold) }
+                HorizontalDivider()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Efectivo esperado", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(money(expected), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { close = true }, modifier = Modifier.weight(1f)) { Text("Cerrar caja") }
+                    OutlinedButton(onClick = {
+                        val lines = buildString {
+                            appendLine("Corte parcial Caja #${active.id}")
+                            appendLine("Apertura: ${active.apertura}")
+                            appendLine("Fondo inicial: ${money(active.fondo)}")
+                            byMethod.forEach { (l, v) -> appendLine("Cobros $l: ${money(v)}") }
+                            if (cashExpenses > 0) appendLine("Gastos efectivo: -${money(cashExpenses)}")
+                            append("Efectivo esperado: ${money(expected)}")
+                        }
+                        Sharing.text(context, "Corte de caja #${active.id}", lines)
+                    }) { Icon(Icons.Default.Share, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text("Compartir") }
+                }
             }
-            Text("Abre la caja antes de cobrar. Las operaciones realizadas sin caja abierta quedan fuera de sus cierres.", style = MaterialTheme.typography.bodySmall)
+            Text("Abre la caja antes de cobrar. Las operaciones realizadas sin caja abierta quedan fuera de sus cierres.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } }
-        items(boxes.filter { it.cierre != null }, key = { it.id }) { c -> CardBlock("Cierre #${c.id}") {
-            Text("${c.apertura} → ${c.cierre}"); Text("Esperado: ${money(c.esperado ?: 0.0)} · Contado: ${money(c.contado ?: 0.0)}")
-            Text("Diferencia: ${money((c.contado ?: 0.0) - (c.esperado ?: 0.0))}", fontWeight = FontWeight.Bold)
-        } }
+        items(boxes.filter { it.cierre != null }, key = { it.id }) { c ->
+            val diff = (c.contado ?: 0.0) - (c.esperado ?: 0.0)
+            val diffLabel = when {
+                kotlin.math.abs(diff) < 0.005 -> "Exacto"
+                diff > 0 -> "Sobrante +${money(diff)}"
+                else -> "Faltante ${money(diff)}"
+            }
+            val diffColor = when {
+                kotlin.math.abs(diff) < 0.005 -> MaterialTheme.colorScheme.primary
+                diff > 0 -> MaterialTheme.colorScheme.tertiary
+                else -> MaterialTheme.colorScheme.error
+            }
+            CardBlock("Cierre #${c.id}") {
+                Text("${c.apertura} → ${c.cierre}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Esperado: ${money(c.esperado ?: 0.0)}"); Text("Contado: ${money(c.contado ?: 0.0)}", fontWeight = FontWeight.SemiBold) }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(diffLabel, color = diffColor, fontWeight = FontWeight.Bold)
+                    TextButton(onClick = {
+                        val summary = "Cierre de caja #${c.id}\n${c.apertura} → ${c.cierre}\nFondo: ${money(c.fondo)}\nEsperado: ${money(c.esperado ?: 0.0)}\nContado: ${money(c.contado ?: 0.0)}\nResultado: $diffLabel"
+                        Sharing.text(context, "Cierre de caja #${c.id}", summary)
+                    }) { Icon(Icons.Default.Share, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Compartir corte") }
+                }
+            }
+        }
         if (refunds.isNotEmpty()) item { Text("Reembolsos", style = MaterialTheme.typography.titleLarge) }
         items(refunds, key = { "refund-${it.id}" }) { r -> CardBlock("Reembolso #${r.id}") {
-            Text("Venta #${r.documentoId} · ${money(r.monto)} · ${r.metodo}")
-            Text("${r.fecha} · Caja ${r.cajaId ?: "sin caja"}"); Text(r.motivo)
+            Text("Venta #${r.documentoId} · ${money(r.monto)} · ${paymentMethodMeta(r.metodo).first}")
+            Text("${r.fecha} · Caja ${r.cajaId ?: "sin caja"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant); Text(r.motivo)
         } }
     }
     if (open) FormDialog("Abrir caja", listOf(Field("f", "Fondo inicial de efectivo", "0", true)), { open = false }) { v, dismiss -> val f = number(v.getValue("f")); vm.action(after = dismiss) { vm.repository.openBox(f) } }
@@ -187,6 +275,17 @@ internal fun SettingsScreen(vm: MainViewModel, company: Empresa?, docs: List<Doc
             Text(lastBackup?.let { "Último respaldo guardado: $it" } ?: "Todavía no has guardado un respaldo en este dispositivo.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(lastAutoBackup?.let { "Respaldo automático interno: ${it.replace('T', ' ').take(16)}" } ?: "El respaldo automático se creará diariamente y conservará las siete copias más recientes.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button(onClick = { export.launch("TiketeFactura-${LocalDate.now()}.json") }, modifier = Modifier.fillMaxWidth()) { Text("Guardar respaldo completo") }
+            FilledTonalButton(onClick = {
+                vm.action("Respaldo listo para enviar") {
+                    val file = File(context.cacheDir, "TiketeFactura-respaldo-${LocalDate.now()}.json")
+                    file.writeText(BackupManager.export(vm.db))
+                    withContext(Dispatchers.Main) { Sharing.file(context, file, "application/json") }
+                }
+            }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Share, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Compartir respaldo (WhatsApp / Drive / Correo)")
+            }
             OutlinedButton(onClick = { lastAutoBackup = backupPreferences.getString("last_auto_backup", null); autoBackupExport.launch("TiketeFactura-automatico-${LocalDate.now()}.json") }, modifier = Modifier.fillMaxWidth()) { Text("Exportar último respaldo automático") }
             OutlinedButton(onClick = { import.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, modifier = Modifier.fillMaxWidth()) { Text("Restaurar respaldo") }
             TextButton(onClick = { recoveryExport.launch("TiketeFactura-recuperacion.json") }, modifier = Modifier.fillMaxWidth()) { Text("Exportar copia de recuperación") }

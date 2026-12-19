@@ -25,6 +25,10 @@ object BusinessRules {
         require(value.isFinite()) { "El importe no es válido" }
         return BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP).toDouble()
     }
+    fun quantity(value: Double): Double {
+        require(value.isFinite()) { "La cantidad no es válida" }
+        return BigDecimal.valueOf(value).setScale(3, RoundingMode.HALF_UP).toDouble()
+    }
 
     fun totals(lines: List<Pair<Double, Double>>, discount: Double, taxRate: Double): SaleTotals {
         require(lines.isNotEmpty()) { "Agrega productos a la venta" }

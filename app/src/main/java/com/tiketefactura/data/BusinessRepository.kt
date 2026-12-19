@@ -59,7 +59,7 @@ class BusinessRepository @Inject constructor(val db: AppDatabase) {
         db.documentoDao().insertItems(selected.map { (p, qty) -> DocumentoItem(documentoId = id, nombre = p.nombre,
             cantidad = qty, precio = p.precio, subtotal = rules.lineTotal(p.precio, qty), productoId = p.id, costo = p.costo, unidad = p.unidad) })
         selected.filter { (p, _) -> p.tipo != TYPE_SERVICE }.forEach { (p, qty) ->
-            db.productoDao().update(p.copy(stock = p.stock - qty))
+            db.productoDao().update(p.copy(stock = rules.quantity(p.stock - qty)))
             db.inventarioDao().insert(InventarioMovimiento(productoId = p.id, productoNombre = p.nombre, cantidad = -qty, tipo = "VENTA ${saved.numero}", fecha = timestamp))
         }
         if (method == "CRÉDITO" && client != null) db.clienteDao().update(client.copy(deuda = rules.amount(client.deuda + totals.total)))
@@ -122,8 +122,9 @@ class BusinessRepository @Inject constructor(val db: AppDatabase) {
         val p = requireNotNull(db.productoDao().getAll().first().find { it.id == productId }) { "Producto inexistente" }
         require(p.tipo != TYPE_SERVICE) { "Los servicios no manejan inventario" }
         require(p.unidad != UNIT_PIECE || quantity == kotlin.math.floor(quantity)) { "${p.nombre} se controla por piezas completas" }
-        require(p.stock + quantity >= 0) { "El movimiento dejaría inventario negativo" }
-        db.productoDao().update(p.copy(stock = p.stock + quantity))
+        val nextStock = rules.quantity(p.stock + quantity)
+        require(nextStock >= 0) { "El movimiento dejaría inventario negativo" }
+        db.productoDao().update(p.copy(stock = nextStock))
         movement(p, quantity, "${if (quantity > 0) "ENTRADA" else "AJUSTE"}: $reason")
     }
 
@@ -199,7 +200,7 @@ class BusinessRepository @Inject constructor(val db: AppDatabase) {
         full.items.forEach { item ->
             val p = requireNotNull(products[item.productoId]) { "No se puede restituir un producto eliminado" }
             if (p.tipo != TYPE_SERVICE) {
-                db.productoDao().update(p.copy(stock = p.stock + item.cantidad)); movement(p, item.cantidad, "DEVOLUCIÓN ${d.numero}: $reason")
+                db.productoDao().update(p.copy(stock = rules.quantity(p.stock + item.cantidad))); movement(p, item.cantidad, "DEVOLUCIÓN ${d.numero}: $reason")
             }
         }
         if (d.metodoPago == "CRÉDITO") {
@@ -259,7 +260,7 @@ class BusinessRepository @Inject constructor(val db: AppDatabase) {
         selected.forEach { (item, quantity) -> item.productoId?.let { productId ->
             val product = requireNotNull(productMap[productId]) { "No se puede restituir un producto eliminado" }
             if (product.tipo != TYPE_SERVICE) {
-                val updated = product.copy(stock = product.stock + quantity); db.productoDao().update(updated); productMap[productId] = updated
+                val updated = product.copy(stock = rules.quantity(product.stock + quantity)); db.productoDao().update(updated); productMap[productId] = updated
                 movement(product, quantity, "DEVOLUCIÓN PARCIAL ${d.numero}: $reason")
             }
         } }
@@ -299,7 +300,7 @@ class BusinessRepository @Inject constructor(val db: AppDatabase) {
         val purchaseId = db.compraDao().insert(Compra(proveedorId = supplierId, proveedorNombre = supplierName.trim(), fecha = rules.now(), total = total, metodo = method, notas = notes.trim(), gastoId = expenseId)).toInt()
         val items = lines.map { line ->
             val product = requireNotNull(products[line.productId])
-            val newStock = product.stock + line.quantity
+            val newStock = rules.quantity(product.stock + line.quantity)
             val weightedCost = if (newStock > 0) rules.amount((product.stock * product.costo + line.quantity * line.cost) / newStock) else line.cost
             val updated = product.copy(stock = newStock, costo = weightedCost, proveedor = supplierName.trim())
             db.productoDao().update(updated); products[line.productId] = updated
@@ -325,6 +326,57 @@ class BusinessRepository @Inject constructor(val db: AppDatabase) {
     suspend fun deleteProduct(p: Producto) = db.withTransaction {
         require(db.documentoDao().getAllWithItems().first().none { doc -> doc.items.any { it.productoId == p.id } }) { "El producto tiene ventas; conserva su historial" }
         db.productoDao().delete(p)
+    }
+
+    /** Carga un pequeño catálogo de ejemplo para practicar ventas al instante. */
+    suspend fun loadSampleProducts(): Int = db.withTransaction {
+        val existingCategories = db.categoriaDao().getAll().first().associateBy { rules.key(it.nombre) }.toMutableMap()
+        suspend fun categoryId(name: String): Int {
+            existingCategories[rules.key(name)]?.let { return it.id }
+            db.categoriaDao().insert(Categoria(nombre = name))
+            val created = db.categoriaDao().getAll().first().first { rules.key(it.nombre) == rules.key(name) }
+            existingCategories[rules.key(name)] = created
+            return created.id
+        }
+        val bebidas = categoryId("Bebidas")
+        val alimentos = categoryId("Alimentos")
+        val servicios = categoryId("Servicios")
+        val existingNames = db.productoDao().getAll().first().map { rules.key(it.nombre) }.toMutableSet()
+        val samples = listOf(
+            Producto(nombre = "Café americano", precio = 35.0, costo = 10.0, stock = 30.0, stockMinimo = 5.0, categoriaId = bebidas, unidad = UNIT_PIECE, favorito = true, tipo = TYPE_PRODUCT, descripcion = SAMPLE_TAG),
+            Producto(nombre = "Agua 600 ml", precio = 15.0, costo = 6.0, stock = 40.0, stockMinimo = 10.0, categoriaId = bebidas, unidad = UNIT_PIECE, favorito = true, tipo = TYPE_PRODUCT, descripcion = SAMPLE_TAG),
+            Producto(nombre = "Refresco 355 ml", precio = 22.0, costo = 11.0, stock = 24.0, stockMinimo = 6.0, categoriaId = bebidas, unidad = UNIT_PIECE, favorito = false, tipo = TYPE_PRODUCT, descripcion = SAMPLE_TAG),
+            Producto(nombre = "Empanada casera", precio = 28.0, costo = 12.0, stock = 18.0, stockMinimo = 4.0, categoriaId = alimentos, unidad = UNIT_PIECE, favorito = false, tipo = TYPE_PRODUCT, descripcion = SAMPLE_TAG),
+            Producto(nombre = "Fruta a granel", precio = 48.0, costo = 25.0, stock = 12.0, stockMinimo = 3.0, categoriaId = alimentos, unidad = UNIT_KILOGRAM, favorito = false, tipo = TYPE_PRODUCT, descripcion = SAMPLE_TAG),
+            Producto(nombre = "Envío a domicilio", precio = 30.0, costo = 0.0, stock = 0.0, stockMinimo = 0.0, categoriaId = servicios, unidad = UNIT_PIECE, favorito = false, tipo = TYPE_SERVICE, descripcion = SAMPLE_TAG)
+        )
+        var added = 0
+        samples.forEach { sample ->
+            if (existingNames.add(rules.key(sample.nombre))) {
+                db.productoDao().insert(sample)
+                added++
+            }
+        }
+        added
+    }
+
+    /** Elimina los productos de ejemplo que aún no tienen ventas; los vendidos se conservan sin la marca de ejemplo. */
+    suspend fun clearSampleProducts(): Pair<Int, Int> = db.withTransaction {
+        val docs = db.documentoDao().getAllWithItems().first()
+        val soldIds = docs.flatMap { it.items }.mapNotNull { it.productoId }.toSet()
+        val samples = db.productoDao().getAll().first().filter { it.descripcion == SAMPLE_TAG }
+        var deleted = 0
+        var kept = 0
+        samples.forEach { p ->
+            if (p.id in soldIds) {
+                db.productoDao().update(p.copy(descripcion = null))
+                kept++
+            } else {
+                db.productoDao().delete(p)
+                deleted++
+            }
+        }
+        deleted to kept
     }
     suspend fun deleteClient(c: Cliente) = db.withTransaction {
         val fresh = requireNotNull(db.clienteDao().getAll().first().find { it.id == c.id })
@@ -371,6 +423,7 @@ class BusinessRepository @Inject constructor(val db: AppDatabase) {
         const val UNIT_LITER = "L"
         const val TYPE_PRODUCT = "PRODUCTO"
         const val TYPE_SERVICE = "SERVICIO"
+        const val SAMPLE_TAG = "[EJEMPLO]"
         val TYPES = setOf(TYPE_PRODUCT, TYPE_SERVICE)
         val UNITS = setOf(UNIT_PIECE, UNIT_KILOGRAM, UNIT_LITER)
         fun expectedCash(c: Caja, docs: List<DocumentoConItems>, payments: List<Abono>, expenses: List<Gasto>, refunds: List<Reembolso> = emptyList()): Double = BusinessRules.amount(c.fondo +

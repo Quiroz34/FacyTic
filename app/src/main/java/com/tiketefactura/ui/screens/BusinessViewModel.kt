@@ -60,14 +60,16 @@ class MainViewModel @Inject constructor(val repository: BusinessRepository) : Vi
     }
     fun add(p: Producto) {
         val step = if (p.unidad == BusinessRepository.UNIT_PIECE) 1.0 else 0.1
-        quantity(p, (cart.find { it.producto.id == p.id }?.cantidad ?: 0.0) + step)
+        val current = cart.find { it.producto.id == p.id }?.cantidad ?: 0.0
+        quantity(p, BusinessRules.quantity(current + step))
     }
     fun quantity(p: Producto, qty: Double) {
         if (!qty.isFinite() || qty < 0) { message = "Cantidad inválida"; return }
+        val clean = BusinessRules.quantity(qty)
         val fresh = productos.value.find { it.id == p.id } ?: p
-        if (fresh.unidad == BusinessRepository.UNIT_PIECE && qty != kotlin.math.floor(qty)) { message = "${p.nombre} se vende por piezas completas"; return }
-        if (fresh.tipo != BusinessRepository.TYPE_SERVICE && empresa.value?.permitirSinStock != true && qty > fresh.stock) { message = "Stock insuficiente: ${p.nombre}"; return }
-        cart = cart.filter { it.producto.id != p.id } + if (qty > 0) listOf(CartItem(fresh, qty)) else emptyList()
+        if (fresh.unidad == BusinessRepository.UNIT_PIECE && clean != kotlin.math.floor(clean)) { message = "${p.nombre} se vende por piezas completas"; return }
+        if (fresh.tipo != BusinessRepository.TYPE_SERVICE && empresa.value?.permitirSinStock != true && clean > fresh.stock) { message = "Stock insuficiente: ${p.nombre}"; return }
+        cart = cart.filter { it.producto.id != p.id } + if (clean > 0) listOf(CartItem(fresh, clean)) else emptyList()
     }
     fun clear() { cart = emptyList(); loadedSavedSaleId = null }
     fun repeatSale(full: DocumentoConItems) {

@@ -43,7 +43,7 @@ internal fun money(v: Double) = PdfGenerator.money(v)
 internal fun number(value: String): Double = value.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() } ?: error("Escribe un número válido")
 internal fun initial(v: Double) = if (v == 0.0) "0" else v.toString()
 internal fun unitName(unit: String) = when (unit) { "KG" -> "kg"; "L" -> "L"; else -> "pieza" }
-internal fun formatQuantity(value: Double, unit: String) = "${java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()} ${unitName(unit)}"
+internal fun formatQuantity(value: Double, unit: String) = "${java.math.BigDecimal.valueOf(BusinessRules.quantity(value)).stripTrailingZeros().toPlainString()} ${unitName(unit)}"
 internal val methods = BusinessRepository.METHODS
 
 private data class AppDestination(val title: String, val subtitle: String, val icon: ImageVector)
@@ -52,7 +52,6 @@ private data class AppDestination(val title: String, val subtitle: String, val i
 @Composable
 fun MainScreen(vm: MainViewModel = hiltViewModel()) {
     val appContext = LocalContext.current
-    var showInitialTutorial by rememberSaveable { mutableStateOf(!tutorialWasCompleted(appContext)) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val destinations = listOf(
         AppDestination("Inicio", "El pulso de tu negocio", Icons.Default.Home),
@@ -133,7 +132,15 @@ fun MainScreen(vm: MainViewModel = hiltViewModel()) {
                 destinations.take(4).forEachIndexed { i, destination -> NavigationBarItem(
                     selected = tab == i,
                     onClick = { tab = i },
-                    icon = { Icon(destination.icon, null) },
+                    icon = {
+                        if (i == 1 && vm.cart.isNotEmpty()) {
+                            BadgedBox(badge = { Badge { Text("${vm.cart.size}") } }) {
+                                Icon(destination.icon, null)
+                            }
+                        } else {
+                            Icon(destination.icon, null)
+                        }
+                    },
                     label = { Text(if (i == 1) "Venta" else destination.title, maxLines = 1) }
                 ) }
                 NavigationBarItem(
@@ -148,7 +155,7 @@ fun MainScreen(vm: MainViewModel = hiltViewModel()) {
             Box(Modifier.fillMaxSize().padding(padding).background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.surfaceContainerLow)))) {
                 Box(Modifier.widthIn(max = 1200.dp).fillMaxSize().align(Alignment.TopCenter).padding(horizontal = 16.dp)) {
                     Crossfade(targetState = tab, animationSpec = tween(180), label = "Cambio de sección") { currentTab -> when (currentTab) {
-                        0 -> Dashboard(docs, expenses, products, categories, clients, payments, refunds, company) { tab = it }
+                        0 -> Dashboard(docs, expenses, products, categories, clients, payments, refunds, company, onLoadSamples = { vm.action("Productos de ejemplo cargados") { vm.repository.loadSampleProducts() } }) { tab = it }
                         1 -> SaleScreen(vm, products, categories, clients, company) { tab = 2 }
                         2 -> ProductsScreen(vm, products, categories)
                         3 -> ClientsScreen(vm, clients, docs, payments)
@@ -164,12 +171,8 @@ fun MainScreen(vm: MainViewModel = hiltViewModel()) {
             }
         }
     }
-    if (showInitialTutorial) TutorialDialog {
-        completeTutorial(appContext)
-        showInitialTutorial = false
-    }
     vm.receipt?.let { doc ->
-        DocumentDialog(doc, company, {
+        SaleSuccessDialog(doc, company, {
             vm.receipt = null
             (appContext as? Activity)?.let(InAppReview::afterSuccessfulSale)
         }, vm, clients.find { it.id == doc.documento.clienteId })
@@ -245,11 +248,23 @@ internal fun Choices(options: List<String>, value: String, onChange: (String) ->
 // `numeric` va antes de `modifier` porque muchas pantallas lo pasan por posición.
 @Suppress("ModifierParameter")
 @Composable
-internal fun Input(label: String, value: String, onChange: (String) -> Unit, numeric: Boolean = false, modifier: Modifier = Modifier, isError: Boolean = false, supportingText: String? = null) {
+internal fun Input(
+    label: String,
+    value: String,
+    onChange: (String) -> Unit,
+    numeric: Boolean = false,
+    modifier: Modifier = Modifier,
+    isError: Boolean = false,
+    supportingText: String? = null,
+    clearable: Boolean = label.startsWith("Buscar", ignoreCase = true)
+) {
     OutlinedTextField(
         value, onChange, modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true,
         isError = isError,
         supportingText = supportingText?.let { { Text(it) } },
+        trailingIcon = if (clearable && value.isNotEmpty()) {
+            { IconButton(onClick = { onChange("") }) { Icon(Icons.Default.Close, "Limpiar búsqueda") } }
+        } else null,
         shape = RoundedCornerShape(14.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = MaterialTheme.colorScheme.surface,
@@ -277,17 +292,42 @@ internal fun Confirm(title: String, text: String, dismiss: () -> Unit, confirm: 
 }
 
 @Composable
-private fun Dashboard(docs: List<DocumentoConItems>, expenses: List<Gasto>, products: List<Producto>, categories: List<Categoria>, clients: List<Cliente>, payments: List<Abono>, refunds: List<Reembolso>, company: Empresa?, navigate: (Int) -> Unit) {
+private fun Dashboard(docs: List<DocumentoConItems>, expenses: List<Gasto>, products: List<Producto>, categories: List<Categoria>, clients: List<Cliente>, payments: List<Abono>, refunds: List<Reembolso>, company: Empresa?, onLoadSamples: () -> Unit, navigate: (Int) -> Unit) {
     var period by rememberSaveable { mutableStateOf("Hoy") }
     val today = LocalDate.now()
     val since = when (period) { "Semana" -> today.minusDays(6); "Mes" -> today.withDayOfMonth(1); else -> today }
-    fun included(date: String) = if (period == "Todo") true else BusinessRules.datePart(date)?.let { !it.isBefore(since) && !it.isAfter(today) } == true
+    fun inRange(date: String, from: LocalDate, to: LocalDate) = BusinessRules.datePart(date)?.let { !it.isBefore(from) && !it.isAfter(to) } == true
+    fun included(date: String) = if (period == "Todo") true else inRange(date, since, today)
     val active = docs.filter { it.documento.estado != "ANULADA" && included(it.documento.fecha) }
     val sales = active.sumOf { it.documento.total }; val tax = active.sumOf { it.documento.impuesto }; val costs = active.sumOf { it.documento.costoTotal }
     val activeById = active.associateBy { it.documento.id }
     val partialReturns = refunds.filter { included(it.fecha) && it.documentoId in activeById }
     val returned = partialReturns.sumOf { it.monto }
     val netSales = sales - returned
+    val comparison: Pair<String, Boolean>? = remember(docs, refunds, period, netSales) {
+        val (prevFrom, prevTo, label) = when (period) {
+            "Hoy" -> Triple(today.minusDays(1), today.minusDays(1), "ayer")
+            "Semana" -> Triple(today.minusDays(13), today.minusDays(7), "semana pasada")
+            "Mes" -> {
+                val prevMonth = today.minusMonths(1)
+                Triple(prevMonth.withDayOfMonth(1), prevMonth.withDayOfMonth(minOf(today.dayOfMonth, prevMonth.lengthOfMonth())), "mes pasado")
+            }
+            else -> return@remember null
+        }
+        val prevDocs = docs.filter { it.documento.estado != "ANULADA" && inRange(it.documento.fecha, prevFrom, prevTo) }
+        val prevIds = prevDocs.map { it.documento.id }.toSet()
+        val prevReturned = refunds.filter { inRange(it.fecha, prevFrom, prevTo) && it.documentoId in prevIds }.sumOf { it.monto }
+        val prevNet = prevDocs.sumOf { it.documento.total } - prevReturned
+        when {
+            prevNet <= 0.0 && netSales <= 0.0 -> null
+            prevNet <= 0.0 -> "Más ventas que $label" to true
+            else -> {
+                val pct = kotlin.math.round(((netSales - prevNet) / prevNet) * 100.0).toInt()
+                val sign = if (pct >= 0) "+" else ""
+                "$sign$pct% vs $label" to (pct >= 0)
+            }
+        }
+    }
     val returnedTax = partialReturns.sumOf { refund -> activeById[refund.documentoId]?.documento?.let { if (it.total > 0) refund.monto * it.impuesto / it.total else 0.0 } ?: 0.0 }
     val returnedCosts = partialReturns.sumOf { refund -> activeById[refund.documentoId]?.documento?.let { if (it.total > 0) refund.monto * it.costoTotal / it.total else 0.0 } ?: 0.0 }
     val spending = expenses.filter { it.monto > 0 && included(it.fecha) }.sumOf { it.monto }
@@ -318,6 +358,13 @@ private fun Dashboard(docs: List<DocumentoConItems>, expenses: List<Gasto>, prod
                     }
                 }
             }
+            if (products.isEmpty()) {
+                OutlinedButton(onClick = onLoadSamples, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Cargar productos de ejemplo para practicar")
+                }
+            }
         } }
         item { Choices(listOf("Hoy", "Semana", "Mes", "Todo"), period) { period = it } }
         item {
@@ -335,12 +382,29 @@ private fun Dashboard(docs: List<DocumentoConItems>, expenses: List<Gasto>, prod
                             Icon(Icons.AutoMirrored.Filled.TrendingUp, null, Modifier.padding(13.dp).size(26.dp), tint = MaterialTheme.colorScheme.onPrimary)
                         }
                     }
-                    Text("${active.size} operaciones · ${money(collected)} cobrado${if (returned > 0) " · ${money(returned)} devuelto" else ""}", color = MaterialTheme.colorScheme.onPrimary.copy(alpha = .78f), style = MaterialTheme.typography.bodyMedium)
+                    val salesCountText = if (active.size == 1) "1 venta" else "${active.size} ventas"
+                    Text("$salesCountText · ${money(collected)} cobrado${if (returned > 0) " · ${money(returned)} devuelto" else ""}", color = MaterialTheme.colorScheme.onPrimary.copy(alpha = .78f), style = MaterialTheme.typography.bodyMedium)
+                    comparison?.let { (text, positive) ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.14f)
+                        ) {
+                            Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(
+                                    if (positive) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
+                                    null,
+                                    Modifier.size(14.dp),
+                                    tint = if (positive) Color(0xFFA7F3D0) else Color(0xFFFECACA)
+                                )
+                                Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
                 }
             }
         }
         item { Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            MetricCard("Resultado", money(result), Icons.Default.AutoGraph, result >= 0, Modifier.weight(1f))
+            MetricCard("Ganancia", money(result), Icons.Default.AutoGraph, result >= 0, Modifier.weight(1f))
             MetricCard("Por cobrar", money(clients.sumOf { it.deuda }), Icons.Default.Schedule, true, Modifier.weight(1f))
         } }
         item { Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

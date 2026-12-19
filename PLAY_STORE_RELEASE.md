@@ -1,7 +1,7 @@
 # Publicación en Google Play y RevenueCat
 
-La aplicación está preparada con `compileSdk 36`, `targetSdk 36`, `versionCode 13`,
-`versionName 1.5.1` y el paquete `com.tiketefactura.v2`.
+La aplicación está preparada con `compileSdk 36`, `targetSdk 36`, `versionCode 17`,
+`versionName 1.6.0` y el paquete `com.tiketefactura.v2`.
 
 ## 1. Google Play Console
 

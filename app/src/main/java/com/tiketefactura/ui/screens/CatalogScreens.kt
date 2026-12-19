@@ -2,8 +2,10 @@ package com.tiketefactura.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -14,9 +16,12 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tiketefactura.data.local.*
 import com.tiketefactura.data.BusinessRepository
@@ -31,35 +36,152 @@ internal fun ProductsScreen(vm: MainViewModel, products: List<Producto>, categor
     val context = LocalContext.current
     var query by rememberSaveable { mutableStateOf("") }; var category by rememberSaveable { mutableStateOf("Todas") }; var type by rememberSaveable { mutableStateOf("TODOS") }
     var editing by remember { mutableStateOf<Producto?>(null) }; var deleting by remember { mutableStateOf<Producto?>(null) }; var manage by remember { mutableStateOf(false) }
+    var clearingSamples by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+    val hasSamples = remember(products) { products.any { it.descripcion == BusinessRepository.SAMPLE_TAG } }
     val csvImport = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) {
         vm.action("Productos importados") {
             val text = context.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
             vm.repository.importProducts(text)
         }
     } }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { editing = Producto(nombre = "", precio = 0.0) }, modifier = Modifier.fillMaxWidth()) { Text("Agregar producto o servicio") }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { manage = true }, modifier = Modifier.weight(1f)) { Text("Categorías") }
-            OutlinedButton(onClick = { csvImport.launch(arrayOf("text/csv", "text/plain", "application/vnd.ms-excel")) }, modifier = Modifier.weight(1f)) { Text("Importar CSV") }
+    val filtered = products.filter { (it.nombre.contains(query, true) || it.codigoBarras.orEmpty().contains(query, true)) && (category == "Todas" || categories.find { c -> c.id == it.categoriaId }?.nombre == category) && (type == "TODOS" || type == "PRODUCTOS" && it.tipo == BusinessRepository.TYPE_PRODUCT || type == "SERVICIOS" && it.tipo == BusinessRepository.TYPE_SERVICE) }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Barra superior compacta (solo 1 fila fija para dejar el máximo espacio al scroll)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Input("Buscar producto o código", query, { query = it }, modifier = Modifier.weight(1f))
+            FilledIconButton(
+                onClick = { editing = Producto(nombre = "", precio = 0.0) },
+                modifier = Modifier.size(50.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) { Icon(Icons.Default.Add, "Agregar producto o servicio") }
+            Box {
+                FilledTonalIconButton(
+                    onClick = { menuOpen = true },
+                    modifier = Modifier.size(50.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) { Icon(Icons.Default.MoreVert, "Más opciones") }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Categorías") },
+                        leadingIcon = { Icon(Icons.Default.Category, null) },
+                        onClick = { menuOpen = false; manage = true }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Importar CSV") },
+                        leadingIcon = { Icon(Icons.Default.UploadFile, null) },
+                        onClick = { menuOpen = false; csvImport.launch(arrayOf("text/csv", "text/plain", "application/vnd.ms-excel")) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Descargar plantilla CSV") },
+                        leadingIcon = { Icon(Icons.Default.Download, null) },
+                        onClick = {
+                            menuOpen = false
+                            val file = File(context.cacheDir, "Plantilla-productos.csv")
+                            file.writeText(ProductCsv.template)
+                            Sharing.file(context, file, "text/csv")
+                        }
+                    )
+                }
+            }
         }
-        TextButton(onClick = { val file = File(context.cacheDir, "Plantilla-productos.csv"); file.writeText(ProductCsv.template); Sharing.file(context, file, "text/csv") }) { Text("Descargar plantilla CSV") }
-        Input("Buscar por nombre o código", query, { query = it }); Choices(listOf("Todos", "Productos", "Servicios"), when (type) { "PRODUCTOS" -> "Productos"; "SERVICIOS" -> "Servicios"; else -> "Todos" }) { type = it.uppercase() }; Choices(listOf("Todas") + categories.map { it.nombre }, category) { category = it }
-        val filtered = products.filter { (it.nombre.contains(query, true) || it.codigoBarras.orEmpty().contains(query, true)) && (category == "Todas" || categories.find { c -> c.id == it.categoriaId }?.nombre == category) && (type == "TODOS" || type == "PRODUCTOS" && it.tipo == BusinessRepository.TYPE_PRODUCT || type == "SERVICIOS" && it.tipo == BusinessRepository.TYPE_SERVICE) }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-            if (filtered.isEmpty()) item { Empty(if (query.isBlank()) "Aún no tienes productos ni servicios. Crea el primero para comenzar a vender." else "No encontramos productos o servicios con esa búsqueda.", if (query.isBlank()) "Agregar primero" else null) { editing = Producto(nombre = "", precio = 0.0) } }
-            items(filtered, key = { it.id }) { p -> CardBlock(p.nombre) {
-                p.imagen?.let { encoded -> PdfGenerator.bitmap(encoded)?.let { bitmap -> androidx.compose.foundation.Image(bitmap.asImageBitmap(), "Imagen de ${p.nombre}", Modifier.fillMaxWidth().heightIn(max = 120.dp), contentScale = ContentScale.Fit) } }
-                Text(if (p.tipo == BusinessRepository.TYPE_SERVICE) "Servicio · ${money(p.precio)}" else "Producto · ${money(p.precio)} por ${unitName(p.unidad)} · Stock ${formatQuantity(p.stock, p.unidad)} · Costo ${money(p.costo)}")
-                if (p.favorito) Text("★ Favorito en venta rápida", color = MaterialTheme.colorScheme.primary)
-                if (!p.codigoBarras.isNullOrBlank()) Text("Código: ${p.codigoBarras}"); if (p.proveedor.isNotBlank()) Text("Proveedor: ${p.proveedor}")
-                Row { TextButton(onClick = { editing = p }) { Text("Editar") }; TextButton(onClick = { editing = p.copy(id = 0, nombre = "${p.nombre} copia", codigoBarras = null, stock = 0.0) }) { Text("Duplicar") }; TextButton(onClick = { deleting = p }) { Text("Eliminar") } }
-            } }
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Choices(listOf("Todos", "Productos", "Servicios"), when (type) { "PRODUCTOS" -> "Productos"; "SERVICIOS" -> "Servicios"; else -> "Todos" }) { type = it.uppercase() }
+                    if (categories.isNotEmpty()) {
+                        Choices(listOf("Todas") + categories.map { it.nombre }, category) { category = it }
+                    }
+                }
+            }
+            if (hasSamples) item {
+                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Productos de ejemplo activos", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                        TextButton(onClick = { clearingSamples = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("Borrar") }
+                    }
+                }
+            }
+            if (filtered.isEmpty()) item {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Empty(if (query.isBlank()) "Aún no tienes productos ni servicios. Crea el primero o carga ejemplos para practicar." else "No encontramos productos o servicios con esa búsqueda.", if (query.isBlank()) "Agregar primero" else null) { editing = Producto(nombre = "", precio = 0.0) }
+                    if (query.isBlank() && products.isEmpty()) {
+                        OutlinedButton(onClick = { vm.action("Productos de ejemplo cargados") { vm.repository.loadSampleProducts() } }) {
+                            Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Cargar productos de ejemplo")
+                        }
+                    }
+                }
+            }
+            items(filtered, key = { it.id }) { p ->
+                val isService = p.tipo == BusinessRepository.TYPE_SERVICE
+                val lowStock = !isService && p.stock <= p.stockMinimo
+                Card(
+                    Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            p.imagen?.let { encoded ->
+                                PdfGenerator.bitmap(encoded)?.let { bitmap ->
+                                    androidx.compose.foundation.Image(
+                                        bitmap.asImageBitmap(),
+                                        "Imagen de ${p.nombre}",
+                                        Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                }
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (p.favorito) {
+                                        Icon(Icons.Default.Star, null, Modifier.size(15.dp).padding(end = 3.dp), tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                    Text(p.nombre, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Text(
+                                    if (isService) "Servicio · Costo ${money(p.costo)}"
+                                    else "Stock ${formatQuantity(p.stock, p.unidad)} · Costo ${money(p.costo)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (lowStock) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val extra = listOfNotNull(
+                                    p.codigoBarras?.takeIf { it.isNotBlank() }?.let { "Cód: $it" },
+                                    p.proveedor.takeIf { it.isNotBlank() }
+                                ).joinToString(" · ")
+                                if (extra.isNotBlank()) {
+                                    Text(extra, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            Text(money(p.precio), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { editing = p }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) { Text("Editar", style = MaterialTheme.typography.labelMedium) }
+                            TextButton(onClick = { editing = p.copy(id = 0, nombre = "${p.nombre} copia", codigoBarras = null, stock = 0.0) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) { Text("Duplicar", style = MaterialTheme.typography.labelMedium) }
+                            TextButton(onClick = { deleting = p }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) { Text("Eliminar", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error) }
+                        }
+                    }
+                }
+            }
         }
     }
     editing?.let { p -> ProductEditor(vm, p, categories) { editing = null } }
     deleting?.let { p -> Confirm("Eliminar producto", "¿Eliminar ${p.nombre}? Los productos con ventas se conservan para proteger el historial.", { deleting = null }) { vm.action(after = { deleting = null }) { vm.repository.deleteProduct(p) } } }
     if (manage) CategoryDialog(vm, categories) { manage = false }
+    if (clearingSamples) Confirm(
+        "Borrar productos de ejemplo",
+        "Se quitarán los productos de ejemplo que no tengan ventas. Si ya vendiste alguno, se conservará para proteger tu historial.",
+        { clearingSamples = false }
+    ) {
+        vm.action("Productos de ejemplo eliminados", after = { clearingSamples = false }) { vm.repository.clearSampleProducts() }
+    }
 }
 @Composable
 private fun ProductEditor(vm: MainViewModel, p: Producto, categories: List<Categoria>, dismiss: () -> Unit) {
@@ -123,28 +245,90 @@ internal fun InventoryScreen(vm: MainViewModel, products: List<Producto>, moveme
     val suppliers by vm.db.proveedorDao().getAll().collectAsState(initial = emptyList())
     val purchases by vm.db.compraDao().getAll().collectAsState(initial = emptyList())
     var newPurchase by remember { mutableStateOf(false) }; var manageSuppliers by remember { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Input(if (filter == "Compras") "Buscar compra o proveedor" else "Buscar producto", query, { query = it }); Choices(listOf("Todos", "Stock bajo", "Movimientos", "Compras"), filter) { filter = it }
-        if (filter == "Compras") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { newPurchase = true }, modifier = Modifier.weight(1f)) { Text("Registrar compra") }
-            OutlinedButton(onClick = { manageSuppliers = true }, modifier = Modifier.weight(1f)) { Text("Proveedores") }
-        }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Input(if (filter == "Compras") "Buscar compra o proveedor" else "Buscar producto", query, { query = it })
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+            item { Choices(listOf("Todos", "Stock bajo", "Movimientos", "Compras"), filter) { filter = it } }
+            if (filter == "Compras") item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { newPurchase = true }, modifier = Modifier.weight(1f)) { Text("Registrar compra") }
+                    OutlinedButton(onClick = { manageSuppliers = true }, modifier = Modifier.weight(1f)) { Text("Proveedores") }
+                }
+            }
             if (filter == "Compras") {
                 if (purchases.isEmpty()) item { Empty("Aún no hay compras registradas", "Registrar primera compra") { newPurchase = true } }
-                items(purchases.filter { it.compra.proveedorNombre.contains(query, true) || it.compra.id.toString().contains(query) }, key = { "purchase-${it.compra.id}" }) { purchase -> CardBlock("Compra #${purchase.compra.id} · ${purchase.compra.proveedorNombre}") {
-                    Text("${purchase.compra.fecha} · ${purchase.compra.metodo} · ${money(purchase.compra.total)}", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-                    purchase.items.forEach { Text("${formatQuantity(it.cantidad, products.find { p -> p.id == it.productoId }?.unidad ?: "PZA")} × ${it.productoNombre} · ${money(it.subtotal)}", style = MaterialTheme.typography.bodySmall) }
-                    if (purchase.compra.notas.isNotBlank()) Text(purchase.compra.notas, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } }
+                items(purchases.filter { it.compra.proveedorNombre.contains(query, true) || it.compra.id.toString().contains(query) }, key = { "purchase-${it.compra.id}" }) { purchase ->
+                    Card(
+                        Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Compra #${purchase.compra.id} · ${purchase.compra.proveedorNombre}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(money(purchase.compra.total), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            }
+                            Text("${purchase.compra.fecha} · ${purchase.compra.metodo}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            purchase.items.forEach { Text("${formatQuantity(it.cantidad, products.find { p -> p.id == it.productoId }?.unidad ?: "PZA")} × ${it.productoNombre} · ${money(it.subtotal)}", style = MaterialTheme.typography.bodySmall) }
+                            if (purchase.compra.notas.isNotBlank()) Text(purchase.compra.notas, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
             } else if (filter != "Movimientos") {
-                items(products.filter { it.tipo != BusinessRepository.TYPE_SERVICE && it.nombre.contains(query, true) && (filter != "Stock bajo" || it.stock <= it.stockMinimo) }) { p -> CardBlock(p.nombre) {
-                    Text("Stock: ${formatQuantity(p.stock, p.unidad)} · Mínimo: ${formatQuantity(p.stockMinimo, p.unidad)}"); Text("Costo: ${money(p.costo)} por ${unitName(p.unidad)} · Proveedor: ${p.proveedor.ifBlank { "Sin asignar" }}")
-                    TextButton(onClick = { product = p }) { Text("Entrada / ajuste") }
-                } }
+                val list = products.filter { it.tipo != BusinessRepository.TYPE_SERVICE && it.nombre.contains(query, true) && (filter != "Stock bajo" || it.stock <= it.stockMinimo) }
+                if (list.isEmpty()) item { Empty(if (filter == "Stock bajo") "Todo tu inventario está arriba del mínimo" else "No encontramos productos") }
+                items(list, key = { it.id }) { p ->
+                    val low = p.stock <= p.stockMinimo
+                    Card(
+                        Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(p.nombre, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    "Stock: ${formatQuantity(p.stock, p.unidad)} (mín. ${formatQuantity(p.stockMinimo, p.unidad)})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (low) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (low) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                                Text("Costo: ${money(p.costo)} · ${p.proveedor.ifBlank { "Sin proveedor" }}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            FilledTonalButton(
+                                onClick = { product = p },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier.height(34.dp),
+                                shape = RoundedCornerShape(10.dp)
+                            ) { Text("Ajustar", style = MaterialTheme.typography.labelMedium) }
+                        }
+                    }
+                }
             } else {
                 if (movements.isEmpty()) item { Empty("Sin movimientos de inventario") }
-                items(movements.filter { it.productoNombre.contains(query, true) }, key = { it.id }) { m -> CardBlock(m.productoNombre) { Text("${m.cantidad} · ${m.tipo}"); Text(m.fecha) } }
+                items(movements.filter { it.productoNombre.contains(query, true) }, key = { it.id }) { m ->
+                    Card(
+                        Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(m.productoNombre, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${m.tipo} · ${m.fecha}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text(
+                                "${if (m.cantidad > 0) "+" else ""}${m.cantidad}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (m.cantidad >= 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
             }
         }
     }

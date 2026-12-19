@@ -14,8 +14,8 @@ android {
         applicationId = "com.tiketefactura.v2"
         minSdk = 24
         targetSdk = 36
-        versionCode = providers.gradleProperty("VERSION_CODE").orNull?.toIntOrNull() ?: 13
-        versionName = providers.gradleProperty("VERSION_NAME").orNull ?: "1.5.1"
+        versionCode = providers.gradleProperty("VERSION_CODE").orNull?.toIntOrNull() ?: 17
+        versionName = providers.gradleProperty("VERSION_NAME").orNull ?: "1.6.0"
 
         val revenueCatKey = providers.gradleProperty("REVENUECAT_GOOGLE_API_KEY").orNull.orEmpty()
         buildConfigField("String", "REVENUECAT_GOOGLE_API_KEY", "\"${revenueCatKey.replace("\"", "\\\"")}\"")
